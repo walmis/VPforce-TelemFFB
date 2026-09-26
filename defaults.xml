@@ -21285,7 +21285,63 @@
 		<value>FFBApiHelicopter</value>
 		<sim>MSFS</sim>
 		<device>any</device>
-		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. If you load a livery whose title does not automatically match this profile, create a profile for it and select the FFBApiHelicopter class: everything the class needs comes with the class. To opt out, set the class to Helicopter.</notes>
+		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. The axes are sent through the aircraft's own input events rather than the sim's axis events, which is what applies its hydraulic-loss limits on cyclic, collective and pedal authority; leave the custom axis settings as they ship. If you load a livery whose title does not automatically match this profile, you must CLONE this profile for the new livery rather than create a new one. The input events are specific to each aircraft and only a clone carries them. To opt out, set the class to Helicopter.</notes>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_COLLECTIVE_AS365</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_TAIL_ROTOR_AS365</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
 	</models>
 	<models>
 		<name>type</name>
@@ -21293,7 +21349,63 @@
 		<value>FFBApiHelicopter</value>
 		<sim>MSFS</sim>
 		<device>any</device>
-		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. If you load a livery whose title does not automatically match this profile, create a profile for it and select the FFBApiHelicopter class: everything the class needs comes with the class. To opt out, set the class to Helicopter.</notes>
+		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. The axes are sent through the aircraft's own input events rather than the sim's axis events, which is what applies its hydraulic-loss limits on cyclic, collective and pedal authority; leave the custom axis settings as they ship. If you load a livery whose title does not automatically match this profile, you must CLONE this profile for the new livery rather than create a new one. The input events are specific to each aircraft and only a clone carries them. To opt out, set the class to Helicopter.</notes>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_COLLECTIVE_AS365</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_TAIL_ROTOR_AS365</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
 	</models>
 	<models>
 		<name>etl_effect_intensity</name>
@@ -25470,7 +25582,63 @@
 		<value>FFBApiHelicopter</value>
 		<sim>MSFS</sim>
 		<device>any</device>
-		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. If you load a livery whose title does not automatically match this profile, create a profile for it and select the FFBApiHelicopter class: everything the class needs comes with the class. To opt out, set the class to Helicopter.</notes>
+		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. The axes are sent through the aircraft's own input events rather than the sim's axis events, which is what applies its hydraulic-loss limits on cyclic, collective and pedal authority; leave the custom axis settings as they ship. If you load a livery whose title does not automatically match this profile, you must CLONE this profile for the new livery rather than create a new one. The input events are specific to each aircraft and only a clone carries them. To opt out, set the class to Helicopter.</notes>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_COLLECTIVE_HH65</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_TAIL_ROTOR_HH65</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
 	</models>
 	<models>
 		<name>type</name>
@@ -25478,7 +25646,63 @@
 		<value>FFBApiHelicopter</value>
 		<sim>MSFS</sim>
 		<device>any</device>
-		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. If you load a livery whose title does not automatically match this profile, create a profile for it and select the FFBApiHelicopter class: everything the class needs comes with the class. To opt out, set the class to Helicopter.</notes>
+		<notes>This aircraft uses the FFBApiHelicopter class, which drives the cyclic spring from the standardized L:FFB_* variables the aircraft publishes. It needs version 1.2.0 or later of the AS365 Dauphin / HH65 Dolphin package. That version publishes the API for the cyclic only: the collective and pedals get no trim reference from the aircraft, so the collective gets a damping force set by FFB API Collective Spring Gain, and the pedals have no spring until FFB API Pedal Spring Gain is raised. The axes are sent through the aircraft's own input events rather than the sim's axis events, which is what applies its hydraulic-loss limits on cyclic, collective and pedal authority; leave the custom axis settings as they ship. If you load a livery whose title does not automatically match this profile, you must CLONE this profile for the new livery rather than create a new one. The input events are specific to each aircraft and only a clone carries them. To opt out, set the class to Helicopter.</notes>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_COLLECTIVE_HH65</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_TAIL_ROTOR_HH65</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
 	</models>
 	<models>
 		<name>type</name>
