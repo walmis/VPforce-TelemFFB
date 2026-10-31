@@ -1732,3 +1732,26 @@ class TestLiveCalibrationDevice:
         bridge.state.x, bridge.state.y = 2048, -4096
         device._poll_once()
         assert live.read_axes() == (0.5, -1.0)
+
+    def test_a_spring_call_is_one_parameter_update_and_a_repeat_is_none(self, monkeypatch):
+        from telemffb.calibration.force_frame import AxisSpring
+        bridge, device, live = self._open(monkeypatch)
+        live.spring(AxisSpring(0.0, 0.5, 0.4), AxisSpring(0.0, 0.5, 0.4))
+        sent = len(bridge.update_calls)
+        live.spring(AxisSpring(0.4, 0.6, 0.3), None)
+        assert len(bridge.update_calls) == sent + 1
+        live.spring(AxisSpring(0.4, 0.6, 0.3), None)
+        assert len(bridge.update_calls) == sent + 1
+
+    def test_an_effect_dropped_by_a_device_reset_is_re_created_on_the_next_call(self, monkeypatch):
+        from telemffb.calibration.force_frame import AxisSpring
+        bridge, device, live = self._open(monkeypatch)
+        live.spring(AxisSpring(0.0, 0.5, 0.4), AxisSpring(0.0, 0.5, 0.4))
+        live.constant(0.3, 90)
+        device.recover_effects("test")
+        assert bridge.effects == {}
+        live.spring(AxisSpring(0.0, 0.5, 0.4), AxisSpring(0.0, 0.5, 0.4))
+        live.constant(0.3, 90)
+        assert len(self._effects_of_type(bridge, EFFECT_SPRING)) == 1
+        assert len(self._effects_of_type(bridge, EFFECT_CONSTANT)) == 1
+        assert bridge.started == set(bridge.effects)

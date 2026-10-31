@@ -237,8 +237,15 @@ class TestSuccessfulRuns:
         base.tick()
         cal.advance(100.0)
         assert cal.awaiting_center and not cal.finished
-        run(cal, base)
+        rests = []
+
+        def user(cal, base):
+            if cal.awaiting_push and not rests:
+                rests.append(cal.rest)
+            obedient_user(cal, base)
+        run(cal, base, user=user)
         assert cal.step is Step.DONE, cal.failure
+        assert max(abs(v) for v in rests[0]) < 0.05
 
     def test_the_run_visits_every_step_in_order(self):
         base = FakeBase()
@@ -339,6 +346,23 @@ class TestSuccessfulRuns:
         assert first == sorted(first) and first[0] < first[-1] < 0.5
         rising = [m for m in magnitudes if m > 0][:3]
         assert rising == sorted(rising) and rising[0] < rising[-1] < 0.3
+        assert min(coefficients) > 0
+
+    def test_a_base_that_drops_its_effects_mid_run_gets_them_back(self):
+        """A device reset mid-run leaves the base playing nothing; the
+        next tick's re-send restores the stimuli and the run completes."""
+        base = FakeBase(mirror_y=True, sense=-1, rotation=270)
+        cal = ForceFrameCalibrator(base)
+        dropped = []
+
+        def user(cal, base):
+            obedient_user(cal, base)
+            if cal.step is Step.DIRECTION_90 and not dropped:
+                dropped.append(True)
+                base.stop_all()
+        run(cal, base, user=user)
+        assert dropped and cal.step is Step.DONE, cal.failure
+        assert frame_corrects(FakeBase(mirror_y=True, sense=-1, rotation=270), cal.result)
 
     def test_verification_runs_through_the_candidate_frame(self):
         base = FakeBase(sense=1, rotation=90)

@@ -1289,11 +1289,12 @@ class DInputEffectHandle(ffb_backend.BaseEffectHandle):
             self.params.gain = clamp(int(kwargs["gain"]), 0, 4096)
         self._push()
 
-    def setCondition(self, cond: FFBReport_SetCondition):
+    def _set_condition_block(self, cond: FFBReport_SetCondition) -> bool:
+        """Copy one axis's condition into the parameters; nothing is sent."""
         axis = cond.parameterBlockOffset
         if axis not in (0, 1):
             logging.warning(f"setCondition: unsupported axis {axis}")
-            return
+            return False
         block = self.params.condition_x if axis == 0 else self.params.condition_y
         block.active = 1
         block.cp_offset = clamp(cond.cpOffset, -4096, 4096)
@@ -1311,11 +1312,23 @@ class DInputEffectHandle(ffb_backend.BaseEffectHandle):
         # as stiff as its stiffer half, the reading the Rhino handle gives
         self._gains[axis] = max(abs(block.positive_coefficient),
                                 abs(block.negative_coefficient)) / 4096
+        if self.type == EFFECT_SPRING:
+            self.device.note_spring_condition(axis, block.cp_offset, block.positive_coefficient)
+        return True
+
+    def setCondition(self, cond: FFBReport_SetCondition):
+        if not self._set_condition_block(cond):
+            return
         self._push()
         self._sync_device_playing()
 
-        if self.type == EFFECT_SPRING:
-            self.device.note_spring_condition(axis, block.cp_offset, block.positive_coefficient)
+    def setConditions(self, cond_x: FFBReport_SetCondition,
+                      cond_y: FFBReport_SetCondition):
+        """Both axes in one parameter update."""
+        self._set_condition_block(cond_x)
+        self._set_condition_block(cond_y)
+        self._push()
+        self._sync_device_playing()
 
     def setConstantForce(self, magnitude, direction, **kwargs):
         if self.effect_id is None:

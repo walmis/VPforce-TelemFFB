@@ -4,26 +4,27 @@ import logging
 from typing import Optional
 
 from telemffb.calibration.force_frame import Axes, AxisSpring
-from telemffb.hw.ffb_dinput import ForceFrame
-from telemffb.hw.ffb_rhino import FFBReport_SetCondition, HapticEffect
-from telemffb.utils import Dispenser
+from telemffb.hw.ffb_dinput import DInputEffectHandle, ForceFrame
+from telemffb.hw.ffb_rhino import (EFFECT_CONSTANT, EFFECT_SPRING,
+                                   FFBReport_SetCondition)
 
 
 class LiveCalibrationDevice:
     """``CalibrationDevice`` for a connected ``DInputFFBDevice``.
 
-    The effects it plays live in a table of their own, never the aircraft
-    table, and ``release`` frees them.  The device must be the one
-    ``HapticEffect`` renders on: effects reach the hardware through that
-    class-level device.
+    The stimuli go to effect handles of the device directly: outside the
+    aircraft effect table, and outside the effect levels, so a measurement
+    is neither scaled by the user's levels nor silenced by the mute.  Each
+    call is one parameter update, and the handle drops an update that
+    repeats the last one.  A handle the device invalidated (a device reset
+    mid-run) is re-created on the next call, so the calibrator may send
+    its stimuli every tick.
     """
-
-    SPRING = "force_frame_cal_spring"
-    CONSTANT = "force_frame_cal_constant"
 
     def __init__(self, device):
         self._device = device
-        self._effects = Dispenser(HapticEffect)
+        self._spring: Optional[DInputEffectHandle] = None
+        self._constant: Optional[DInputEffectHandle] = None
 
     def read_axes(self) -> Optional[Axes]:
         report = self._device.get_input()
@@ -34,35 +35,55 @@ class LiveCalibrationDevice:
     def set_frame(self, frame: Optional[ForceFrame]) -> None:
         self._device.set_force_frame_override(frame)
 
-    def spring(self, x: Optional[AxisSpring], y: Optional[AxisSpring]) -> None:
-        effect = self._effects[self.SPRING]
-        effect.spring(coef_x=float(x.coefficient if x else 0.0),
-                      coef_y=float(y.coefficient if y else 0.0),
-                      sat_x=float(x.saturation if x else 0.0),
-                      sat_y=float(y.saturation if y else 0.0))
-        for axis, block in ((0, x), (1, y)):
-            if block is None or not block.offset:
-                continue
-            cond = FFBReport_SetCondition(parameterBlockOffset=axis)
+    def _effect(self, current: Optional[DInputEffectHandle],
+                effect_type: int) -> Optional[DInputEffectHandle]:
+        """``current`` while it still addresses a device effect, else a new
+        handle; None when the device refuses one."""
+        if current is not None and current.effect_id:
+            return current
+        handle = self._device.create_effect(effect_type)
+        if handle:
+            logging.info("Force frame calibration effect created: %d (%s)"
+                         % (handle.effect_id, handle.name))
+        return handle
+
+    @staticmethod
+    def _condition(axis: int, block: Optional[AxisSpring]) -> FFBReport_SetCondition:
+        """One axis's condition; no block is a slack axis."""
+        cond = FFBReport_SetCondition(parameterBlockOffset=axis)
+        if block is not None:
             cond.set_offset(float(block.offset))
             cond.set_coefficient(float(block.coefficient))
             cond.set_saturation(float(block.saturation))
-            effect.setCondition(cond)
-        effect.start()
+        return cond
+
+    def spring(self, x: Optional[AxisSpring], y: Optional[AxisSpring]) -> None:
+        self._spring = self._effect(self._spring, EFFECT_SPRING)
+        if self._spring is None:
+            return
+        self._spring.setConditions(self._condition(0, x), self._condition(1, y))
+        if not self._spring.started:
+            self._spring.start()
 
     def constant(self, magnitude: float, direction_deg: int) -> None:
         if not magnitude:
-            if self.CONSTANT in self._effects:
-                self._effects[self.CONSTANT].stop(destroy_after=0)
+            if self._constant is not None:
+                self._constant.stop()
             return
-        self._effects[self.CONSTANT].constant(float(magnitude), direction_deg).start()
+        self._constant = self._effect(self._constant, EFFECT_CONSTANT)
+        if self._constant is None:
+            return
+        self._constant.setConstantForce(float(magnitude), direction_deg)
+        if not self._constant.started:
+            self._constant.start()
 
     def stop_all(self) -> None:
-        for name in list(self._effects):
-            self._effects[name].stop(destroy_after=0)
+        for handle in (self._spring, self._constant):
+            if handle is not None:
+                handle.stop()
 
     def release(self) -> None:
-        try:
-            self._effects.clear()
-        except Exception:
-            logging.exception("force frame calibration effects were not freed")
+        for handle in (self._spring, self._constant):
+            if handle is not None:
+                handle.destroy()
+        self._spring = self._constant = None

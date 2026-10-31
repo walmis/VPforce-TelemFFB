@@ -32,10 +32,12 @@ Sequence:
    tied the reported position to the physical stick, so this is the
    physical check.
 
-Every stimulus ramps up over half a second rather than stepping on.
-Every automatic step is time-boxed and retried once with a firmer
-stimulus.  However a run ends, the stick is first brought back to center
-under a spring; then every effect stops and the stored frame is restored.
+Every stimulus ramps up over half a second rather than stepping on, and
+is sent again every tick once at its value: a device reset mid-run drops
+every effect, and the re-send restores them.  Every automatic step is
+time-boxed and retried once with a firmer stimulus.  However a run ends,
+the stick is first brought back to center under a spring; then every
+effect stops and the stored frame is restored.
 """
 import enum
 import logging
@@ -286,8 +288,12 @@ class ForceFrameCalibrator:
 
     #: sampling window the settle test looks at, seconds
     WINDOW_S = 0.5
-    #: a stimulus rises from nothing to its value over this long
+    #: a stimulus rises to its value over this long
     RAMP_S = 0.5
+    #: where a ramp starts, as a fraction of the value.  Never zero: a
+    #: zero-coefficient spring is muted with a device-side stop, and the
+    #: restart a tick later is effect churn the device need not see.
+    RAMP_FLOOR = 0.02
     #: a stimulus acts at full value at least this long before the stick
     #: counts as settled
     SETTLE_MIN_S = 0.6
@@ -668,7 +674,10 @@ class ForceFrameCalibrator:
                 self._at_stop_since = None
             if max(abs(axes[0]), abs(axes[1])) < self.RELEASED_BELOW:
                 # the push is judged from where the stick settled
-                self.rest = axes
+                reading = self._reading(now)
+                if reading is None:
+                    return
+                self.rest = reading
                 self._set_phase(_Phase.WAIT_PUSH, now)
                 self._say('push_right' if expect_x else 'push_forward')
             return
@@ -754,25 +763,30 @@ class ForceFrameCalibrator:
             return None
         return AxisSpring(block.offset, block.coefficient * fraction, block.saturation)
 
+    def _ramp_fraction(self, start: float, now: float) -> float:
+        return min(1.0, max(self.RAMP_FLOOR, (now - start) / self.RAMP_S))
+
     def _drive(self, now: float):
-        """Send the stimuli at this instant of their ramp; a no-op once
-        they are at their values."""
-        if not self._ramping:
-            return
+        """Send the stimuli at this instant of their ramp, and at their
+        values on every tick after."""
+        fraction = 1.0
         if 'spring' in self._ramping:
-            fraction = min(1.0, max(0.0, (now - self._spring_ramp_start) / self.RAMP_S))
-            x, y = self._spring
-            self.device.spring(self._scaled(x, fraction), self._scaled(y, fraction))
+            fraction = self._ramp_fraction(self._spring_ramp_start, now)
             if fraction >= 1.0:
                 self._ramping.discard('spring')
+        x, y = self._spring
+        if x is not None or y is not None:
+            self.device.spring(self._scaled(x, fraction), self._scaled(y, fraction))
+        magnitude, direction = self._constant
         if 'constant' in self._ramping:
-            fraction = min(1.0, max(0.0, (now - self._constant_ramp_start) / self.RAMP_S))
-            target, direction = self._constant
-            magnitude = self._constant_from + (target - self._constant_from) * fraction
-            self._constant_sent = magnitude
-            self.device.constant(magnitude, direction)
+            fraction = self._ramp_fraction(self._constant_ramp_start, now)
+            magnitude = self._constant_from + (magnitude - self._constant_from) * fraction
             if fraction >= 1.0:
                 self._ramping.discard('constant')
+        # a zero that follows a zero is a force that is not playing
+        if magnitude or self._constant_sent:
+            self.device.constant(magnitude, direction)
+        self._constant_sent = magnitude
 
     # ------------------------------------------------------------------
     # automatic steps: center, then act
