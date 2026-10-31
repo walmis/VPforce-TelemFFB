@@ -818,6 +818,53 @@ class TestInputAndCPEmulation:
         assert set(snapshot.getPressedButtons()) == {2, 0x80 | 3}
 
 
+class TestLoss:
+    """A device loss invalidates every handle at once: nothing reaches
+    the bridge through a stale id while the device is away, and no
+    recovery is attempted on a handle that no longer exists."""
+
+    def test_handles_are_invalidated_when_the_device_is_lost(self, device, bridge, monkeypatch):
+        class NoTimer:
+            @staticmethod
+            def singleShot(*args, **kwargs):
+                pass
+        monkeypatch.setattr('telemffb.hw.ffb_dinput.QTimer', NoTimer)
+        h = device.create_effect(EFFECT_CONSTANT)
+        h.setConstantForce(0.5, 90)
+        h.start()
+        sent = len(bridge.update_calls)
+        device._begin_reconnect()
+        assert not device.connected and not h.effect_id
+        for _ in range(4):                      # per-frame updates during the gap
+            h.setConstantForce(0.25, 90)
+        assert len(bridge.update_calls) == sent
+        assert getattr(bridge, 'reset_calls', 0) == 0
+
+    def test_a_reopened_device_gets_its_axis_map_again(self, monkeypatch):
+        """DirectLink's record of a reopened device runs identity axes;
+        the stored inversion is sent again on the reconnect."""
+        import telemffb.globals as G
+        from telemffb.hw.ffb_dinput import axis_inversion_setting_key
+
+        class NoTimer:
+            @staticmethod
+            def singleShot(*args, **kwargs):
+                pass
+        monkeypatch.setattr('telemffb.hw.ffb_dinput.QTimer', NoTimer)
+        monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
+        monkeypatch.setattr(G, 'system_settings',
+                            {axis_inversion_setting_key(0x1234, 0x5678): 'y'}, raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['X', 'Y']
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        assert bridge.axis_map == (0, 1, False, True)
+        device._begin_reconnect()
+        del bridge.axis_map                     # what the reopen's fresh record holds
+        device._try_reconnect()
+        assert device.connected
+        assert bridge.axis_map == (0, 1, False, True)
+
+
 class TestShutdown:
     """Deliberate release for the live device switch: the poll and
     reconnect machinery must stop, and a queued reconnect retry must not

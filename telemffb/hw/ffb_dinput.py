@@ -1933,6 +1933,10 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         except Exception:
             pass
         self._handle = None
+        # the release freed the bridge's effect entries: every handle is
+        # invalidated now, so nothing addresses a stale id while the
+        # device is away; the owners re-create on the first live frame
+        self._invalidate_effects()
         self._reconnect_error = None
         self.deviceConnected.emit(False)
         logging.warning("Reconnecting DirectInput device in 1s")
@@ -1943,6 +1947,10 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             return   # deliberately released mid-retry
         try:
             self._handle = self.bridge.open(self.guid)
+            # the bridge's record of a reopened device runs identity axes:
+            # the map is resolved and sent again from that state
+            self._axis_map_state = self._IDENTITY_MAP
+            self._apply_axis_map()
             # bridge-side effects died with the old handle
             for ref in self._effect_handles:
                 effect = ref()
