@@ -1290,11 +1290,17 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         if restore is None:
             return
         from telemffb.calibration.force_frame_device import LiveCalibrationDevice
+        # no device listing under the run: a selector rebuild would pull
+        # the row out from under the result, and the DirectInput listing
+        # is a device-level call for the drivers to answer mid-measurement
+        self._device_watch.stop()
         try:
             frame = self._run_force_frame_calibration(
                 LiveCalibrationDevice(HapticEffect.device),
                 row.selector.currentText())
         finally:
+            if self.isVisible():
+                self._device_watch.start()
             try:
                 restore()
             except Exception:
