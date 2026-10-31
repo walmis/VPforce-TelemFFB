@@ -63,7 +63,7 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, override
+from typing import Dict, List, Optional, Tuple, override
 
 from PyQt6.QtCore import QTimer, QTimerEvent
 
@@ -471,6 +471,24 @@ def invert_setting_key(role: str) -> str:
     DI-world equivalent of reversing the axis in VPConfigurator, for
     hardware that runs its force axis the other way."""
     return f'dinput_invert_{role}'
+
+
+def axis_inversion_setting_key(vendor_id: int, product_id: int) -> str:
+    """Where a DirectInput device's axis inversion is stored: which of its
+    X and Y axes run the other way (position and forces both).  Keyed by
+    USB ids: a property of the base, whatever role or slot it serves in."""
+    return f'dinput_axis_invert_{vendor_id:04X}_{product_id:04X}'
+
+
+def parse_axis_inversion(value) -> Tuple[bool, bool]:
+    """(invert_x, invert_y) from the stored form (``x`` and ``y`` tokens,
+    comma separated); anything unreadable reads as neither."""
+    tokens = {t.strip() for t in str(value or '').lower().replace(';', ',').split(',')}
+    return ('x' in tokens, 'y' in tokens)
+
+
+def axis_inversion_to_setting(invert_x: bool, invert_y: bool) -> str:
+    return ','.join(name for name, on in (('x', invert_x), ('y', invert_y)) if on)
 
 
 def force_frame_setting_key(vendor_id: int, product_id: int) -> str:
@@ -1446,6 +1464,8 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._force_frame_is_default = False
         # a frame in force instead of the stored one (calibration), or None
         self._force_frame_override: Optional[ForceFrame] = None
+        # an axis inversion in force instead of the stored one, or None
+        self._axis_inversion_override: Optional[Tuple[bool, bool]] = None
 
         self._handle = self.bridge.open(guid)
         self._apply_axis_map()
@@ -1462,8 +1482,8 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
 
     def _desired_axis_map(self):
         """(x_code, y_code, invert_x, invert_y, description): what the
-        stored settings resolve to right now.  Identity for roles that
-        never remap (the joystick) and on resolution failure."""
+        stored settings resolve to right now.  Identity axes for roles
+        that never remap (the joystick); identity on resolution failure."""
         identity = (*self._IDENTITY_MAP, "identity (device X/Y)")
         try:
             role = getattr(G, 'device_type', 'joystick')
@@ -1481,14 +1501,18 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             logging.exception("DirectInput axis map resolution failed; "
                               "staying on native X/Y")
             return identity
-        if mapping is None:
-            return identity
-        x_name, y_name = mapping
-        # inversion belongs to the role's own logical axis; the secondary
-        # identity axis is never inverted
+        x_name, y_name = mapping if mapping is not None else ('X', 'Y')
+        # the role-level inversion belongs to the role's own logical axis;
+        # the device-level one to whichever logical axis a reversed native
+        # axis is mapped to
         primary = ROLE_LOGICAL_AXIS.get(role, 'X')
-        invert_x = inverted and primary == 'X'
-        invert_y = inverted and primary == 'Y'
+        device_x, device_y = self._desired_axis_inversion()
+
+        def native_reversed(name):
+            return (name == 'X' and device_x) or (name == 'Y' and device_y)
+
+        invert_x = (inverted and primary == 'X') or native_reversed(x_name)
+        invert_y = (inverted and primary == 'Y') or native_reversed(y_name)
 
         def code(name):
             return (DIBridge.AXIS_NAMES.index(name) if name
@@ -1554,6 +1578,29 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         if y_code != none and x_code == none:
             return 'Y'
         return None
+
+    def set_axis_inversion_override(self, value: Optional[Tuple[bool, bool]]):
+        """Read and render through this inversion of the device's X and Y
+        axes instead of the stored one until this is called with None.
+        The axis map is re-applied at once and the device's effects are
+        re-created (DirectInput fixes an effect's axes at creation); the
+        stored setting is untouched.  Main thread only."""
+        self._axis_inversion_override = value
+        self._apply_axis_map(recover=True)
+
+    def _desired_axis_inversion(self) -> Tuple[bool, bool]:
+        if self._axis_inversion_override is not None:
+            return self._axis_inversion_override
+        settings = getattr(G, 'system_settings', None)
+        if settings is None or not self.info.vendor_id:
+            return (False, False)
+        try:
+            return parse_axis_inversion(settings.get(axis_inversion_setting_key(
+                self.info.vendor_id, self.info.product_id), ''))
+        except Exception:
+            logging.exception("DirectInput axis inversion resolution failed; "
+                              "using none")
+            return (False, False)
 
     def set_force_frame_override(self, frame: Optional[ForceFrame]):
         """Render through ``frame`` instead of the stored one until this

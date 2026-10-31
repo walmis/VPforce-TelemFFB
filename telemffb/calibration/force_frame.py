@@ -15,10 +15,11 @@ Sequence:
 
 1. Input check.  A moderate centering spring holds the stick at center
    (a zero-offset spring reads the same in every frame); the user pushes
-   forward, then right, and lets go.  The reported movement must follow;
-   a reversed reading is an axis-inversion problem that the force frame
-   cannot correct, so the run stops there.  A stick that the spring
-   drives to a stop instead is a base the frame cannot describe.
+   forward, then right, and lets go.  The reported movement must follow.
+   A reversed reading is a device axis that runs the other way: it is
+   inverted through the device (position and forces both) and the pushes
+   are read again; a swapped reading stops the run.  A stick that the
+   spring drives to a stop instead is a base the frame cannot describe.
 2. Spring per axis.  With the standard frame, a spring whose center is at
    +0.4 pulls the stick to +0.4 on a standard axis and to -0.4 on a
    mirrored one.  A stick that runs to its stop, or that moves on the
@@ -67,6 +68,10 @@ class CalibrationDevice(Protocol):
     def set_frame(self, frame: Optional[ForceFrame]) -> None:
         """Render through ``frame`` instead of the stored one; None
         restores the stored frame."""
+
+    def set_axis_inversion(self, value: Optional[Tuple[bool, bool]]) -> None:
+        """Read and render through this inversion of the device's X and Y
+        axes instead of the stored one; None restores the stored one."""
 
     def spring(self, x: Optional[AxisSpring], y: Optional[AxisSpring]) -> None:
         """Play one spring with these per-axis blocks (None: no force on
@@ -134,6 +139,21 @@ OUTCOMES = {
         "This device renders forces differently from the standard DirectInput "
         "format.  The force correction options have been configured "
         "accordingly; save the system settings to apply the changes."),
+    'done_inverted': (
+        "Detection complete: axis direction corrected",
+        "The axis listed below reads inverted on this device.  TelemFFB inverts "
+        "it from now on, and the device's forces render in the standard "
+        "DirectInput format.  Save the system settings to apply the change, and "
+        "reverse the same axis in the simulator's control settings: the "
+        "simulator reads the device directly."),
+    'done_inverted_corrected': (
+        "Detection complete: axis direction and force correction applied",
+        "The axis listed below reads inverted on this device, and its forces "
+        "render differently from the standard DirectInput format.  TelemFFB "
+        "inverts the axis and applies the force correction listed below from "
+        "now on.  Save the system settings to apply the changes, and reverse "
+        "the same axis in the simulator's control settings: the simulator reads "
+        "the device directly."),
     'cancelled': (
         "Detection cancelled",
         "Nothing was changed."),
@@ -157,8 +177,8 @@ OUTCOMES = {
     'wrong_input': (
         "Detection stopped",
         "The device reported movement in a different direction than you were "
-        "instructed to push, as listed below.  Reverse those axes in the "
-        "device's software, and then run the detection again."),
+        "instructed to push, as listed below, and inverting the axis did not "
+        "correct the reading."),
     'swapped_input': (
         "Detection stopped",
         "The device reported the pushes on the other axis, as listed below.  "
@@ -357,6 +377,10 @@ class ForceFrameCalibrator:
         self.candidate: Optional[ForceFrame] = None
         #: the input check's pushes: direction asked for -> direction read
         self.input_reads: Dict[int, int] = {}
+        #: (invert_x, invert_y) in force on the device for this run, and
+        #: the run's result alongside ``result``
+        self.inversion: Tuple[bool, bool] = (False, False)
+        self._input_pass = 0
         self._phase: Optional[_Phase] = None
         self._phase_start = 0.0
         self._attempt = 0
@@ -440,7 +464,13 @@ class ForceFrameCalibrator:
         if self.step is not Step.IDLE:
             return
         self._last_input = now
-        self._enter(Step.INPUT_FORWARD, now)
+        try:
+            # measured from no inversion: a stored one never shapes the result
+            self.device.set_axis_inversion((False, False))
+            self._enter(Step.INPUT_FORWARD, now)
+        except Exception:
+            logging.exception("force frame calibration faulted")
+            self._fail('error', now)
 
     def cancel(self, now: Optional[float] = None):
         """End the run.  With ``now`` the stick is centered first and the
@@ -544,12 +574,18 @@ class ForceFrameCalibrator:
         self._pending_terminal = step
         if step is Step.DONE:
             self.result = self.candidate
-            if self.candidate.is_identity:
-                self.headline, self.prompt = OUTCOMES['done_standard']
-                self._outcome_detail = ""
-            else:
-                self.headline, self.prompt = OUTCOMES['done_corrected']
-                self._outcome_detail = "Correction: %s" % self.candidate.describe()
+            inverted = any(self.inversion)
+            identity = self.candidate.is_identity
+            self.headline, self.prompt = OUTCOMES[
+                'done_inverted' if inverted and identity else
+                'done_inverted_corrected' if inverted else
+                'done_standard' if identity else 'done_corrected']
+            parts = []
+            if inverted:
+                parts.append("Inverted: %s" % self._inversion_names())
+            if not identity:
+                parts.append("Correction: %s" % self.candidate.describe())
+            self._outcome_detail = "; ".join(parts)
         elif step is Step.FAILED:
             self.headline, self.prompt = OUTCOMES[self._failed_outcome]
         else:
@@ -602,6 +638,7 @@ class ForceFrameCalibrator:
         self._released = True
         for call in (self.device.stop_all,
                      lambda: self.device.set_frame(None),
+                     lambda: self.device.set_axis_inversion(None),
                      self.device.release):
             try:
                 call()
@@ -718,16 +755,40 @@ class ForceFrameCalibrator:
                     wrong = [(wanted, read) for wanted, read in self.input_reads.items()
                              if wanted != read]
                     if self.step is Step.INPUT_RIGHT and wrong:
+                        reads = "; ".join("Pushed %s, read %s"
+                                          % (DIRECTION_NAMES[w], DIRECTION_NAMES[r])
+                                          for w, r in wrong)
                         # a push read on the other axis is a swap, not a reversal
                         swapped = any((w in (0, 180)) != (r in (0, 180)) for w, r in wrong)
-                        self._fail('swapped_input' if swapped else 'wrong_input', now,
-                                   "; ".join("Pushed %s, read %s"
-                                             % (DIRECTION_NAMES[w], DIRECTION_NAMES[r])
-                                             for w, r in wrong))
+                        if swapped:
+                            self._fail('swapped_input', now, reads)
+                        elif self._input_pass == 0:
+                            self._invert_and_recheck(wrong, now, reads)
+                        else:
+                            self._fail('wrong_input', now, reads)
                         return
                     self._next_step()
             else:
                 self._release_since = None
+
+    def _invert_and_recheck(self, wrong, now: float, reads: str):
+        """A reversed reading is a device axis that runs the other way:
+        invert it through the device and read the pushes again.  One
+        pass; a reading still reversed after it is a refusal."""
+        self._input_pass = 1
+        self.inversion = (self.inversion[0] or any(w in (90, 270) for w, _ in wrong),
+                          self.inversion[1] or any(w in (0, 180) for w, _ in wrong))
+        logging.info("Force frame calibration, %s: %s; inverting the %s and reading again"
+                     % (self.step.value, reads, self._inversion_names()))
+        self.device.set_axis_inversion(self.inversion)
+        self.input_reads.clear()
+        self._enter(Step.INPUT_FORWARD, now)
+        self.detail = "Inverted the %s: reading the pushes again" % self._inversion_names()
+
+    def _inversion_names(self) -> str:
+        x, y = self.inversion
+        return ("X and Y axes" if x and y else "X axis" if x
+                else "Y axis" if y else "no axis")
 
     # ------------------------------------------------------------------
     # stimuli: every change ramps in over RAMP_S

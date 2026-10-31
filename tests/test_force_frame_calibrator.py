@@ -31,13 +31,17 @@ class FakeBase:
     position is reversed, not the forces).  ``anti_restoring`` makes
     springs push away from their center; ``swap_condition_axes`` applies
     the X block to Y and vice versa; ``renders=False`` plays nothing.
+    ``set_axis_inversion`` does what DirectLink's axis map does - the
+    reading negated and the effects mirrored on that axis - unless
+    ``ignores_inversion``.
     """
 
     GAIN = 0.3
 
     def __init__(self, mirror_x=False, mirror_y=False, sense=1, rotation=0,
                  input_mirror_x=False, input_mirror_y=False, anti_restoring=False,
-                 swap_condition_axes=False, renders=True):
+                 swap_condition_axes=False, renders=True,
+                 ignores_inversion=False):
         self.mirror = (mirror_x, mirror_y)
         self.sense = sense
         self.rotation = rotation
@@ -46,6 +50,9 @@ class FakeBase:
         self.anti_restoring = anti_restoring
         self.swap_condition_axes = swap_condition_axes
         self.renders = renders
+        self.ignores_inversion = ignores_inversion
+        self.inversion = (False, False)
+        self.inversions_set = []
         self.pos = [0.0, 0.0]
         self.frame = None
         self.blocks = [None, None]      # (center, coefficient, saturation)
@@ -64,7 +71,14 @@ class FakeBase:
 
     def read_axes(self):
         x, y = self.pos
-        return (-x if self.input_mirror_x else x, -y if self.input_mirror_y else y)
+        x, y = (-x if self.input_mirror_x else x, -y if self.input_mirror_y else y)
+        return (-x if self.inversion[0] else x, -y if self.inversion[1] else y)
+
+    def set_axis_inversion(self, value):
+        self._maybe_fault('set_axis_inversion')
+        self.inversions_set.append(value)
+        if not self.ignores_inversion:
+            self.inversion = value or (False, False)
 
     def set_frame(self, frame):
         self._maybe_fault('set_frame')
@@ -81,6 +95,8 @@ class FakeBase:
             offset = block.offset
             if (frame.mirror_x, frame.mirror_y)[axis]:
                 offset = -offset          # what the device is sent
+            if self.inversion[axis]:
+                offset = -offset          # the axis map's mirror
             if self.mirror[axis]:
                 offset = -offset          # what the device does with it
             self.blocks[axis] = (offset, block.coefficient, block.saturation)
@@ -88,7 +104,7 @@ class FakeBase:
     def constant(self, magnitude, direction_deg):
         self._maybe_fault('constant')
         frame = self.frame or ForceFrame()
-        sent = frame.direction(direction_deg)
+        sent = ForceFrame(*self.inversion, 0).direction(frame.direction(direction_deg))
         psi = math.radians((self.sense * sent + self.rotation) % 360)
         self.push = (-magnitude * math.sin(psi), magnitude * math.cos(psi))
 
@@ -162,8 +178,10 @@ def run(cal, base, seconds=60.0, user=obedient_user):
     return t
 
 
-def frame_corrects(base, frame):
-    """``frame`` makes every quadrant push and both springs standard."""
+def frame_corrects(base, frame, inversion=(False, False)):
+    """``frame`` (with ``inversion`` on the axis map) makes every
+    quadrant push and both springs standard."""
+    base.inversion = inversion
     for angle in (0, 90, 180, 270):
         if base.physical_push(frame, angle) != angle:
             return False
@@ -386,18 +404,33 @@ class TestSuccessfulRuns:
 
 
 class TestRefusals:
-    def test_reversed_input_fails_the_input_check(self):
-        base = FakeBase(input_mirror_y=True)
+    def test_a_reversed_axis_is_inverted_and_the_run_completes(self):
+        """A base whose Y axis runs the other way (position and forces):
+        the input check inverts it through the device, reads the pushes
+        again, and the rest of the run finds standard forces."""
+        base = FakeBase(input_mirror_y=True, mirror_y=True, sense=-1, rotation=180)
+        cal = ForceFrameCalibrator(base)
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.inversion == (False, True)
+        assert cal.result.is_identity
+        assert base.inversions_set == [(False, False), (False, True), None]
+        assert frame_corrects(FakeBase(input_mirror_y=True, mirror_y=True, sense=-1,
+                                       rotation=180), cal.result, cal.inversion)
+
+    def test_a_reading_the_inversion_does_not_correct_fails(self):
+        base = FakeBase(input_mirror_y=True, ignores_inversion=True)
         cal = ForceFrameCalibrator(base)
         run(cal, base)
         assert cal.step is Step.FAILED
         assert cal.stage_states()[Stage.INPUT] == 'failed'
         assert cal.result is None and base.released
-        assert base.frames_set[-1] is None
+        assert base.inversions_set[-1] is None
 
     def test_both_pushes_are_read_before_the_input_verdict(self):
         """A reversed forward reading does not stop the check: the right
-        push is read too, so one verdict names every axis that is wrong."""
+        push is read too, so one inversion covers every axis that is
+        reversed."""
         base = FakeBase(input_mirror_x=True, input_mirror_y=True)
         cal = ForceFrameCalibrator(base)
         pushes = []
@@ -408,12 +441,8 @@ class TestRefusals:
             obedient_user(cal, base)
         run(cal, base, user=user)
         assert pushes == [Step.INPUT_FORWARD, Step.INPUT_RIGHT]
-        assert cal.step is Step.FAILED
-        assert cal.input_reads == {180: 0, 270: 90}        # forward read aft, right read left
-        base = FakeBase(input_mirror_y=True)
-        cal = ForceFrameCalibrator(base)
-        run(cal, base)
-        assert cal.input_reads == {180: 0, 270: 270}       # only Y wrong
+        assert cal.inversion == (True, True)
+        assert cal.step is Step.DONE, cal.failure
 
     def test_pushes_read_on_the_other_axis_are_a_swap(self):
         """Forward read as right and right read as forward is not a
@@ -426,7 +455,7 @@ class TestRefusals:
         assert cal.step is Step.FAILED
         assert cal.input_reads == {180: 90, 270: 0}        # forward read left, right read aft
         assert cal.failure == OUTCOMES['swapped_input'][1]
-        base = FakeBase(input_mirror_y=True)
+        base = FakeBase(input_mirror_y=True, ignores_inversion=True)
         cal = ForceFrameCalibrator(base)
         run(cal, base)
         assert cal.failure == OUTCOMES['wrong_input'][1]

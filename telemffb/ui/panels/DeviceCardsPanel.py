@@ -249,6 +249,31 @@ class DeviceRow(QWidget):
                 w.setVisible(False)
                 options.addWidget(w)
 
+        # a device whose X or Y axis runs the other way: inverted through
+        # DirectLink (position and forces both), stored by the device's
+        # USB ids.  Only on rows without a role chooser (the joystick
+        # card); the other roles invert through their chooser.
+        self.inversion_label = None
+        self.invert_x = None
+        self.invert_y = None
+        if not axis_choice:
+            self.inversion_label = QLabel('Axes:')
+            self.invert_x = QCheckBox('Invert X')
+            self.invert_x.setObjectName(
+                selector_name.replace('cb_select', 'cb_inv_x'))
+            self.invert_y = QCheckBox('Invert Y')
+            self.invert_y.setObjectName(
+                selector_name.replace('cb_select', 'cb_inv_y'))
+            for box, axis in ((self.invert_x, 'X'), (self.invert_y, 'Y')):
+                box.setToolTip(
+                    f"Reverse the {axis} axis - position and forces both, as "
+                    "if the hardware ran the other way.\nThe simulator reads "
+                    "the device directly: reverse the axis in its control "
+                    "settings as well.")
+            for w in (self.inversion_label, self.invert_x, self.invert_y):
+                w.setVisible(False)
+                options.addWidget(w)
+
         # the device's force frame: how it reads the forces TelemFFB sends,
         # relative to the DirectInput convention.  Every role, keyed by the
         # device's USB ids; hidden until a [DI] device is selected.  A
@@ -362,7 +387,8 @@ class DeviceRow(QWidget):
     def _refresh_options_row(self):
         """The options row collapses while nothing on it applies, and the
         rule between its two groups shows only when both do."""
-        axis = self.axis_combo is not None and not self.axis_combo.isHidden()
+        axis = ((self.axis_combo is not None and not self.axis_combo.isHidden())
+                or (self.invert_x is not None and not self.invert_x.isHidden()))
         frame = not self.frame_rotate.isHidden()
         self.frame_separator.setVisible(axis and frame)
         self.options.setVisible(axis or frame)
@@ -381,6 +407,29 @@ class DeviceRow(QWidget):
         if self.axis_invert is None or self.axis_invert.isHidden():
             return None
         return self.axis_invert.isChecked()
+
+    def show_axis_inversion(self, value):
+        """Show the axis inversion boxes set to ``value`` = (invert_x,
+        invert_y); None hides them.  A row without them (a role with a
+        chooser) ignores the call."""
+        if self.invert_x is None:
+            return
+        show = value is not None
+        invert_x, invert_y = value if show else (False, False)
+        for w in (self.inversion_label, self.invert_x, self.invert_y):
+            w.setVisible(show)
+        for box, on in ((self.invert_x, invert_x), (self.invert_y, invert_y)):
+            box.blockSignals(True)
+            box.setChecked(bool(on))
+            box.blockSignals(False)
+        self._refresh_options_row()
+
+    def axis_inversion_value(self):
+        """(invert_x, invert_y), or None while the boxes are hidden or the
+        row has none (isHidden, not isVisibleTo; see axis_choice_value)."""
+        if self.invert_x is None or self.invert_x.isHidden():
+            return None
+        return (self.invert_x.isChecked(), self.invert_y.isChecked())
 
     def _frame_widgets(self):
         return (self.frame_label, self.frame_mirror_x, self.frame_mirror_y,

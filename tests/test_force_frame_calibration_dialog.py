@@ -29,6 +29,9 @@ class StubDevice:
     def set_frame(self, frame):
         self.frames.append(frame)
 
+    def set_axis_inversion(self, value):
+        pass
+
     def spring(self, x, y):
         pass
 

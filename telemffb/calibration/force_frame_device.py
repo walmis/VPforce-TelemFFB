@@ -1,7 +1,7 @@
 """The force frame calibrator's device interface over the DirectInput
 device this instance drives."""
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 
 from telemffb.calibration.force_frame import Axes, AxisSpring
 from telemffb.hw.ffb_dinput import DInputEffectHandle, ForceFrame
@@ -34,6 +34,9 @@ class LiveCalibrationDevice:
 
     def set_frame(self, frame: Optional[ForceFrame]) -> None:
         self._device.set_force_frame_override(frame)
+
+    def set_axis_inversion(self, value: Optional[Tuple[bool, bool]]) -> None:
+        self._device.set_axis_inversion_override(value)
 
     def _effect(self, current: Optional[DInputEffectHandle],
                 effect_type: int) -> Optional[DInputEffectHandle]:

@@ -1167,6 +1167,34 @@ class TestAxisMapApplication:
                             inverted=True)
         assert bridge.axis_map == (0, 1, False, True)
 
+    def _open_with_device_inversion(self, monkeypatch, role, stored):
+        import telemffb.globals as G
+        from telemffb.hw.ffb_dinput import axis_inversion_setting_key
+        monkeypatch.setattr(G, 'device_type', role, raising=False)
+
+        class S(dict):
+            def get(self, name, default=None, instance=None):
+                return dict.get(self, name, default)
+        monkeypatch.setattr(G, 'system_settings',
+                            S({axis_inversion_setting_key(0x1234, 0x5678): stored}),
+                            raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['X', 'Y']
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        return bridge, device
+
+    def test_the_joystick_gets_its_devices_axis_inversion(self, monkeypatch):
+        bridge, device = self._open_with_device_inversion(monkeypatch, 'joystick', 'y')
+        assert bridge.axis_map == (0, 1, False, True)
+        device.set_axis_inversion_override((False, False))
+        assert bridge.axis_map == (0, 1, False, False)
+        device.set_axis_inversion_override(None)
+        assert bridge.axis_map == (0, 1, False, True)
+
+    def test_a_role_on_a_reversed_native_axis_inherits_the_inversion(self, monkeypatch):
+        bridge, _ = self._open_with_device_inversion(monkeypatch, 'collective', 'x,y')
+        assert bridge.axis_map == (0, 1, True, True)
+
 
 class TestLiveAxisMapReapply:
     """Axis/invert changes apply without a restart: the save flags every
@@ -1714,6 +1742,10 @@ class TestLiveCalibrationDevice:
         assert device.force_frame == ForceFrame(False, True, 90)
         live.set_frame(None)
         assert device.force_frame.is_identity
+        live.set_axis_inversion((True, False))
+        assert bridge.axis_map == (0, 1, True, False)
+        live.set_axis_inversion(None)
+        assert bridge.axis_map == (0, 1, False, False)
 
     def test_release_frees_every_effect_it_played(self, monkeypatch):
         from telemffb.calibration.force_frame import AxisSpring

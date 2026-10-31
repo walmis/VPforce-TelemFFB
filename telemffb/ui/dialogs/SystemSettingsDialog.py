@@ -1129,9 +1129,9 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
             yield from getattr(card, 'alt_rows', [])
 
     @staticmethod
-    def _force_frame_key_for(device):
-        """The force-frame setting key of a row's selected device, or None
-        when it is not a DirectInput device (or has no USB ids)."""
+    def _di_device_ids(device):
+        """(vendor_id, product_id) of a row's selected DirectInput device,
+        or None when it is not one (or has no USB ids)."""
         path = getattr(device, 'path', b'') or b''
         if isinstance(path, (bytes, bytearray)):
             path = path.decode(errors='replace')
@@ -1141,28 +1141,53 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         pid = getattr(device, 'product_id', None)
         if not vid or pid is None:
             return None
+        return vid, pid
+
+    @classmethod
+    def _force_frame_key_for(cls, device):
+        """The force-frame setting key of a row's selected device, or None
+        when it is not a DirectInput device (or has no USB ids)."""
+        ids = cls._di_device_ids(device)
+        if ids is None:
+            return None
         from telemffb.hw.ffb_dinput import force_frame_setting_key
-        return force_frame_setting_key(vid, pid)
+        return force_frame_setting_key(*ids)
+
+    @classmethod
+    def _axis_inversion_key_for(cls, device):
+        """The axis-inversion setting key of a row's selected device, or
+        None when it is not a DirectInput device (or has no USB ids)."""
+        ids = cls._di_device_ids(device)
+        if ids is None:
+            return None
+        from telemffb.hw.ffb_dinput import axis_inversion_setting_key
+        return axis_inversion_setting_key(*ids)
+
+    def _pending_or_stored(self, key, default):
+        return (self._pending_devpaths[key] if key in self._pending_devpaths
+                else G.system_settings.get(key, default))
 
     def _refresh_force_frames(self):
-        """Show each DirectInput device row's stored force frame (or the
-        pending one from an earlier change this session); hide the
-        controls on every other row."""
-        from telemffb.hw.ffb_dinput import resolve_force_frame
+        """Show each DirectInput device row's stored force frame and axis
+        inversion (or the pending ones from an earlier change this
+        session); hide the controls on every other row."""
+        from telemffb.hw.ffb_dinput import parse_axis_inversion, resolve_force_frame
         for row in self._device_rows():
             device = row.selector.currentData()
             key = self._force_frame_key_for(device)
             if key is None:
                 row.show_force_frame(None)
+                row.show_axis_inversion(None)
                 continue
             # None when nothing is stored (a known device then shows its
             # default); '' is an explicit standard
-            stored = (self._pending_devpaths[key] if key in self._pending_devpaths
-                      else G.system_settings.get(key, None))
-            frame, _ = resolve_force_frame(stored, getattr(device, 'vendor_id', 0),
+            frame, _ = resolve_force_frame(self._pending_or_stored(key, None),
+                                           getattr(device, 'vendor_id', 0),
                                            getattr(device, 'product_id', 0))
             row.show_force_frame((frame.mirror_x, frame.mirror_y,
                                   frame.rotate_deg))
+            row.show_axis_inversion(parse_axis_inversion(
+                self._pending_or_stored(self._axis_inversion_key_for(device), '')))
 
     @staticmethod
     def _is_this_instances_device(device) -> bool:
@@ -1245,7 +1270,7 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         dialog = ForceFrameCalibrationDialog(device, parent=self,
                                              device_name=device_name)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            return dialog.result
+            return dialog.result, dialog.inversion
         return None
 
     def _offer_connect_for_calibration(self, row) -> bool:
@@ -1295,7 +1320,7 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         # is a device-level call for the drivers to answer mid-measurement
         self._device_watch.stop()
         try:
-            frame = self._run_force_frame_calibration(
+            outcome = self._run_force_frame_calibration(
                 LiveCalibrationDevice(HapticEffect.device),
                 row.selector.currentText())
         finally:
@@ -1305,9 +1330,11 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
                 restore()
             except Exception:
                 logging.exception("could not resume telemetry after the detection")
-        if frame is None:
+        if outcome is None:
             return
+        frame, inversion = outcome
         row.show_force_frame((frame.mirror_x, frame.mirror_y, frame.rotate_deg))
+        row.show_axis_inversion(inversion)
 
     def _slot_rows(self):
         """Every device row with the role its slot stores under: each
@@ -1349,6 +1376,19 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
             if key is None:
                 continue
             self._pending_devpaths[key] = ForceFrame(*value).to_setting()
+
+    def _stage_axis_inversions(self):
+        """Queue each shown row's axis inversion under its device's key; a
+        row without the boxes leaves the stored value alone."""
+        from telemffb.hw.ffb_dinput import axis_inversion_to_setting
+        for row in self._device_rows():
+            value = row.axis_inversion_value()
+            if value is None:
+                continue
+            key = self._axis_inversion_key_for(row.selector.currentData())
+            if key is None:
+                continue
+            self._pending_devpaths[key] = axis_inversion_to_setting(*value)
 
     def _slot_changed(self, cb, role):
         """A slot now holds something else - or nothing.  Record it, and
@@ -3244,6 +3284,10 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
             self._stage_force_frames()
         except Exception:
             logging.exception('Failed to record force frames')
+        try:
+            self._stage_axis_inversions()
+        except Exception:
+            logging.exception('Failed to record axis inversions')
         try:
             self._stage_display_names()
         except Exception:

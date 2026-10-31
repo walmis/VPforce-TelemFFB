@@ -18,8 +18,9 @@ from telemffb.ui.widgets.AxisPositionWidget import AxisPositionWidget
 
 class ForceFrameCalibrationDialog(QDialog):
     """Runs one calibration against ``device``.  ``result`` holds the
-    derived ``ForceFrame`` when the dialog is accepted; cancelling or
-    closing at any point stops the run and leaves the device as it was."""
+    derived ``ForceFrame`` and ``inversion`` the (invert_x, invert_y) the
+    run applied when the dialog is accepted; cancelling or closing at any
+    point stops the run and leaves the device as it was."""
 
     TICK_MS = 20
 
@@ -34,6 +35,7 @@ class ForceFrameCalibrationDialog(QDialog):
         self._device = device
         self.calibrator = ForceFrameCalibrator(device)
         self.result = None
+        self.inversion = None
         self._close_when_finished = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.TICK_MS)
@@ -101,6 +103,7 @@ class ForceFrameCalibrationDialog(QDialog):
         if self.calibrator.finished:
             self.calibrator = ForceFrameCalibrator(self._device)
             self.result = None
+            self.inversion = None
             self._close_when_finished = False
         self.btn_start.setEnabled(False)
         self.calibrator.start(time.monotonic())
@@ -114,6 +117,7 @@ class ForceFrameCalibrationDialog(QDialog):
             self._timer.stop()
             if self.calibrator.step is Step.DONE:
                 self.result = self.calibrator.result
+                self.inversion = self.calibrator.inversion
             self.btn_close.setText("Close")
             self.btn_start.setText("Run again")
             self.btn_start.setEnabled(True)

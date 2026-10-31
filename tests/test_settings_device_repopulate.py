@@ -394,8 +394,10 @@ class TestForceFrameControls(TestAxisChooser):
         dlg = self._dialog(monkeypatch)
         row = dlg.device_cards.cards['joystick'].primary_row
         assert row.force_frame_value() is None
+        assert row.axis_inversion_value() is None
         self._select_di(dlg.cb_select_j)
         assert row.force_frame_value() == (False, False, 0)
+        assert row.axis_inversion_value() == (False, False)
 
     def test_the_stored_frame_is_restored(self, monkeypatch):
         dlg = self._dialog(monkeypatch, extra={self.KEY: 'my,rot90'})
@@ -457,12 +459,15 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(SystemSettingsDialog, '_force_frame_calibration_blockers',
                             staticmethod(lambda device: []))
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: ForceFrame(False, True, 90))
+                            lambda self, device, name: (ForceFrame(False, True, 90), (False, True)))
         monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
         dlg._calibrate_force_frame(row)
         assert row.force_frame_value() == (False, True, 90)
+        assert row.axis_inversion_value() == (False, True)
         dlg._stage_force_frames()
+        dlg._stage_axis_inversions()
         assert dlg._pending_devpaths[self.KEY] == 'my,rot90'
+        assert dlg._pending_devpaths['dinput_axis_invert_346E_0005'] == 'y'
 
     def test_an_unconnected_device_offers_an_in_place_save(self, monkeypatch):
         """Selecting a DirectInput device and calibrating at once: the
@@ -491,7 +496,7 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
         monkeypatch.setattr(G, 'telem_manager', None, raising=False)
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: ForceFrame(True, False, 0))
+                            lambda self, device, name: (ForceFrame(True, False, 0), (False, False)))
         dlg._calibrate_force_frame(row)
         assert saves == [False]
         assert row.force_frame_value() == (True, False, 0)
@@ -569,7 +574,7 @@ class TestForceFrameControls(TestAxisChooser):
 
         def run(self, device, name):
             during.append((list(toggles), list(freed), list(timeouts)))
-            return ForceFrame(False, True, 90)
+            return ForceFrame(False, True, 90), (False, False)
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration', run)
         dlg._calibrate_force_frame(row)
         assert during == [([True], [1], [1])]          # paused, freed, quieted before the run
@@ -603,7 +608,7 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
                             staticmethod(lambda *a, **k: asked.append(1)))
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: ForceFrame())
+                            lambda self, device, name: (ForceFrame(), (False, False)))
         dlg._calibrate_force_frame(row)
         assert asked == [] and toggles == [] and freed == [1]
 
