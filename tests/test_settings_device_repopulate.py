@@ -426,10 +426,11 @@ class TestForceFrameControls(TestAxisChooser):
         assert not any(k.startswith('dinput_force_frame_')
                        for k in dlg._pending_devpaths)
 
-    def test_calibration_runs_only_on_this_instances_joystick(self, monkeypatch):
-        """Judged when the button is clicked, not when the row was filled:
-        a Save that switches the instance to the device makes the button
-        work without reopening the dialog."""
+    def test_blockers_apply_to_the_held_device_only(self, monkeypatch):
+        """Judged when the button is clicked: the held device needs this
+        instance to be its joystick with a live device; any other
+        DirectInput device is opened for the run; a native device is
+        refused."""
         from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
         own = '{0d1e55b2-f16f-11cf-88cb-001111000030}'       # _FakeDIDevice's guid
         dlg = self._dialog(monkeypatch)
@@ -440,13 +441,13 @@ class TestForceFrameControls(TestAxisChooser):
         blockers = SystemSettingsDialog._force_frame_calibration_blockers
         monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', None)
         monkeypatch.setattr(G, 'device_di_guid', '{other}', raising=False)
-        monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
-        assert blockers(device)
-        monkeypatch.setattr(G, 'device_di_guid', own, raising=False)
         monkeypatch.setattr(G, 'device_type', 'pedals', raising=False)
+        assert blockers(device) == []
+        monkeypatch.setattr(G, 'device_di_guid', own, raising=False)
         assert blockers(device)
         monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
         assert blockers(device) == ['no FFB device connected']
+        assert blockers(dlg.device_cards.cards['pedals'].primary_row.selector.currentData())
 
     def test_a_calibration_result_fills_the_row(self, monkeypatch):
         from telemffb.hw.ffb_dinput import ForceFrame
@@ -469,73 +470,87 @@ class TestForceFrameControls(TestAxisChooser):
         assert dlg._pending_devpaths[self.KEY] == 'my,rot90'
         assert dlg._pending_devpaths['dinput_axis_invert_346E_0005'] == 'y'
 
-    def test_an_unconnected_device_offers_an_in_place_save(self, monkeypatch):
-        """Selecting a DirectInput device and calibrating at once: the
-        dialog offers to save now, the save connects the instance to the
-        device, and the calibration runs without reopening anything."""
-        from telemffb.hw.ffb_dinput import ForceFrame
+    class _OpenedDevice:
+        """What the dialog opens for a run on a device it does not hold."""
+        axes = ['X', 'Y']
+        instances = []
+
+        def __init__(self, guid, role=None, **kwargs):
+            self.guid, self.role, self.released = guid, role, False
+            self.instances.append(self)
+
+        def force_axes(self):
+            return list(self.axes)
+
+        def shutdown(self):
+            self.released = True
+
+    def _unheld_run(self, monkeypatch, outcome):
+        """A joystick row holding a DirectInput device this instance does
+        not hold, with the run stubbed to return ``outcome``; returns the
+        row, the opened fakes and the devices the run was handed."""
         from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
-        own = '{0d1e55b2-f16f-11cf-88cb-001111000030}'       # _FakeDIDevice's guid
         dlg = self._dialog(monkeypatch)
         self._select_di(dlg.cb_select_j)
         row = dlg.device_cards.cards['joystick'].primary_row
-        monkeypatch.setattr(G, 'master_instance', True, raising=False)
         monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
         monkeypatch.setattr(G, 'device_di_guid', None, raising=False)
-        saves = []
-
-        def save(self, close=True):
-            saves.append(close)
-            monkeypatch.setattr(G, 'device_di_guid', own, raising=False)
-            return False
-        monkeypatch.setattr(SystemSettingsDialog, 'save_settings', save)
-        monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
-                            staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes))
-        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device_alive',
-                            staticmethod(lambda: True))
-        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
         monkeypatch.setattr(G, 'telem_manager', None, raising=False)
-        monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: (ForceFrame(True, False, 0), (False, False)))
-        dlg._calibrate_force_frame(row)
-        assert saves == [False]
-        assert row.force_frame_value() == (True, False, 0)
-
-    def test_declining_the_save_offer_calibrates_nothing(self, monkeypatch):
-        from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
-        dlg = self._dialog(monkeypatch)
-        self._select_di(dlg.cb_select_j)
-        row = dlg.device_cards.cards['joystick'].primary_row
-        monkeypatch.setattr(G, 'master_instance', True, raising=False)
-        monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
-        monkeypatch.setattr(G, 'device_di_guid', None, raising=False)
-        saves, opened = [], []
+        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', None)
+        opened = type('Opened', (self._OpenedDevice,), {'instances': []})
+        monkeypatch.setattr('telemffb.hw.ffb_dinput.DInputFFBDevice', opened)
+        saves, handed = [], []
         monkeypatch.setattr(SystemSettingsDialog, 'save_settings',
                             lambda self, close=True: saves.append(close))
-        monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
-                            staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.No))
-        monkeypatch.setattr(QtWidgets.QMessageBox, 'warning',
-                            staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Ok))
-        monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: opened.append(1))
-        dlg._calibrate_force_frame(row)
-        assert saves == [] and opened == []
 
-    def test_a_pedals_row_gets_no_save_offer_from_a_joystick_instance(self, monkeypatch):
-        from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
-        dlg = self._dialog(monkeypatch)
-        self._select_di(dlg.cb_select_p)
-        row = dlg.device_cards.cards['pedals'].primary_row
-        monkeypatch.setattr(G, 'master_instance', True, raising=False)
-        monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
-        monkeypatch.setattr(G, 'device_di_guid', None, raising=False)
-        asked, warned = [], []
-        monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
-                            staticmethod(lambda *a, **k: asked.append(1)))
+        def run(self, device, name):
+            handed.append(device._device)
+            return outcome
+        monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration', run)
+        return dlg, row, opened, handed, saves
+
+    def test_a_device_this_instance_does_not_hold_is_opened_for_the_run(self, monkeypatch):
+        """No save, no reopen: the device is opened for the run as a
+        joystick, the run drives that object, and it is released after."""
+        from telemffb.hw.ffb_dinput import ForceFrame
+        dlg, row, opened, handed, saves = self._unheld_run(
+            monkeypatch, (ForceFrame(True, False, 0), (False, False)))
+        dlg._calibrate_force_frame(row)
+        assert saves == []
+        assert len(opened.instances) == 1
+        device = opened.instances[0]
+        assert device.guid == '{0d1e55b2-f16f-11cf-88cb-001111000030}'
+        assert device.role == 'joystick'
+        assert handed == [device] and device.released
+        assert row.force_frame_value() == (True, False, 0)
+
+    def test_a_cancelled_run_still_releases_the_opened_device(self, monkeypatch):
+        dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
+        dlg._calibrate_force_frame(row)
+        assert handed and opened.instances[0].released
+        assert row.force_frame_value() == (False, False, 0)
+
+    def test_a_device_that_will_not_open_runs_nothing(self, monkeypatch):
+        dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
+
+        def refuse(guid, role=None, **kwargs):
+            raise RuntimeError("held by another instance")
+        monkeypatch.setattr('telemffb.hw.ffb_dinput.DInputFFBDevice', refuse)
+        warned = []
         monkeypatch.setattr(QtWidgets.QMessageBox, 'warning',
                             staticmethod(lambda *a, **k: warned.append(1)))
         dlg._calibrate_force_frame(row)
-        assert asked == [] and warned == [1]
+        assert warned == [1] and handed == []
+
+    def test_a_device_without_x_and_y_force_axes_is_refused_and_released(self, monkeypatch):
+        dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
+        opened.axes = ['RZ']
+        warned = []
+        monkeypatch.setattr(QtWidgets.QMessageBox, 'warning',
+                            staticmethod(lambda *a, **k: warned.append(1)))
+        dlg._calibrate_force_frame(row)
+        assert warned == [1] and handed == []
+        assert opened.instances[0].released
 
     def _detection_env(self, monkeypatch, dlg, aircraft, paused):
         """A connected instance with ``aircraft`` loaded in the telemetry

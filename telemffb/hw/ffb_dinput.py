@@ -1422,9 +1422,14 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         the DInput re-acquisition loop keeps it in sync with the bridge)."""
         return self._handle is not None
 
-    def __init__(self, guid: str, bridge=None, poll_interval_ms: int = 1) -> None:
+    def __init__(self, guid: str, bridge=None, poll_interval_ms: int = 1,
+                 role: Optional[str] = None) -> None:
         self.guid = guid
         self.bridge = bridge if bridge is not None else shared_bridge()
+        # the role whose axis settings the device runs under: None is
+        # this instance's; a device opened for a calibration runs as a
+        # joystick whatever the instance is
+        self._role = role
         self.info = self._find_info(guid)
         self.firmware_version = None
         self._button_state: int = 0
@@ -1480,13 +1485,21 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
     #: what an untouched device runs: identity axes, uninverted
     _IDENTITY_MAP = (0, 1, False, False)
 
+    def _axis_role(self) -> str:
+        return self._role or getattr(G, 'device_type', 'joystick')
+
+    def force_axes(self) -> List[str]:
+        """The device's force-actuator axes, as DIBridge.AXIS_NAMES
+        entries; empty when the bridge cannot say."""
+        return list(self.bridge.ffb_axes(self._handle))
+
     def _desired_axis_map(self):
         """(x_code, y_code, invert_x, invert_y, description): what the
         stored settings resolve to right now.  Identity axes for roles
         that never remap (the joystick); identity on resolution failure."""
         identity = (*self._IDENTITY_MAP, "identity (device X/Y)")
         try:
-            role = getattr(G, 'device_type', 'joystick')
+            role = self._axis_role()
             choice = AXIS_SETTING_AUTO
             inverted = False
             if getattr(G, 'system_settings', None):
@@ -1540,7 +1553,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         DirectInput fixes an effect's axes at creation, so the ones
         already downloaded would otherwise keep the old map forever.
         """
-        role = getattr(G, 'device_type', 'joystick')
+        role = self._axis_role()
         *desired, described = self._desired_axis_map()
         desired = tuple(desired)
         if desired == self._axis_map_state:

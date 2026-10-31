@@ -1199,30 +1199,47 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         own = getattr(G, 'device_di_guid', None)
         return bool(own) and str(path) == 'dinput:' + str(own)
 
-    def _row_role(self, row):
-        """The role whose primary device ``row`` holds, or None for an
-        alternate row."""
-        for role, card in self.device_cards.cards.items():
-            if row is card.primary_row:
-                return role
-        return None
-
-    @staticmethod
-    def _force_frame_calibration_blockers(device):
-        """Why ``device``'s force frame cannot be calibrated right now
-        (empty: it can).  The run plays effects on the device this
-        instance drives, through its X and Y axes, so the row's device
-        must be that one.  A connected simulator is not a blocker: the
+    @classmethod
+    def _force_frame_calibration_blockers(cls, device):
+        """Why ``device`` cannot be calibrated right now (empty: it can).
+        The run drives the device this instance holds when the row holds
+        it, through its X and Y axes; any other DirectInput device is
+        opened for the run.  A connected simulator is not a blocker: the
         run takes telemetry offline for its duration."""
         from telemffb.hw.ffb_rhino import HapticEffect
-        if not SystemSettingsDialog._is_this_instances_device(device):
-            return ["this instance is not connected to that device"]
-        if getattr(G, 'device_type', None) != 'joystick':
-            return ["calibration needs the device's X and Y axes: run it "
-                    "from an instance using it as the joystick"]
-        if not HapticEffect.device_alive():
-            return ["no FFB device connected"]
+        if cls._di_device_ids(device) is None:
+            return ["the detection runs on DirectInput devices only"]
+        if cls._is_this_instances_device(device):
+            if getattr(G, 'device_type', None) != 'joystick':
+                return ["calibration needs the device's X and Y axes: run it "
+                        "from an instance using it as the joystick"]
+            if not HapticEffect.device_alive():
+                return ["no FFB device connected"]
         return []
+
+    def _open_for_calibration(self, device):
+        """A device object of its own for a run on a device this instance
+        does not hold: opened here, released by the caller.  None, with
+        the reason shown, when it cannot be opened (held by another
+        instance, unplugged) or lacks force feedback on X and Y."""
+        from telemffb.hw.ffb_dinput import DInputFFBDevice
+        path = getattr(device, 'path', b'') or b''
+        if isinstance(path, (bytes, bytearray)):
+            path = path.decode(errors='replace')
+        guid = str(path)[len('dinput:'):]
+        try:
+            opened = DInputFFBDevice(guid, role='joystick')
+        except Exception as e:
+            QMessageBox.warning(self, "Detect Force Directions",
+                                f"Cannot open the device for the detection: {e}")
+            return None
+        if not {'X', 'Y'} <= set(opened.force_axes()):
+            opened.shutdown()
+            QMessageBox.warning(self, "Detect Force Directions",
+                                "Cannot run the detection: the device has no force "
+                                "feedback on both its X and Y axes.")
+            return None
+        return opened
 
     def _quiet_telemetry_for_detection(self):
         """Keep a simulator's forces out of the detection.  With telemetry
@@ -1273,39 +1290,14 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
             return dialog.result, dialog.inversion
         return None
 
-    def _offer_connect_for_calibration(self, row) -> bool:
-        """The row holds a device this instance would connect to on Save:
-        offer to save now, in place, so the calibration can run without
-        reopening the dialog.  True when the instance is connected to the
-        row's device afterwards."""
-        device = row.selector.currentData()
-        if not (G.master_instance and self._row_role(row) == G.device_type):
-            return False
-        answer = QMessageBox.question(
-            self, "Detect Force Directions",
-            "The device selection must be saved prior to running the "
-            "detection.  Would you like to save now?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes)
-        if answer != QMessageBox.StandardButton.Yes:
-            return False
-        if self.save_settings(close=False):
-            return False          # a restart is on its way
-        return self._is_this_instances_device(device)
-
     def _calibrate_force_frame(self, row):
         """Calibrate the force frame of the device in ``row`` and put the
-        result in the row's controls; Save persists it as any edit."""
+        result in the row's controls; Save persists it as any edit.  A
+        device this instance does not hold (an alternate joystick, a
+        selection not yet saved) is opened for the run and released
+        after it."""
         from telemffb.hw.ffb_rhino import HapticEffect
         device = row.selector.currentData()
-        if not self._is_this_instances_device(device):
-            if not self._offer_connect_for_calibration(row):
-                reasons = self._force_frame_calibration_blockers(device)
-                if reasons:
-                    QMessageBox.warning(
-                        self, "Detect Force Directions",
-                        "Cannot run the detection now: " + "; ".join(reasons) + ".")
-                    return
         reasons = self._force_frame_calibration_blockers(device)
         if reasons:
             QMessageBox.warning(self, "Detect Force Directions",
@@ -1319,11 +1311,19 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         # the row out from under the result, and the DirectInput listing
         # is a device-level call for the drivers to answer mid-measurement
         self._device_watch.stop()
+        opened = None
+        outcome = None
         try:
-            outcome = self._run_force_frame_calibration(
-                LiveCalibrationDevice(HapticEffect.device),
-                row.selector.currentText())
+            if self._is_this_instances_device(device):
+                target = HapticEffect.device
+            else:
+                opened = target = self._open_for_calibration(device)
+            if target is not None:
+                outcome = self._run_force_frame_calibration(
+                    LiveCalibrationDevice(target), row.selector.currentText())
         finally:
+            if opened is not None:
+                opened.shutdown()
             if self.isVisible():
                 self._device_watch.start()
             try:

@@ -1191,6 +1191,19 @@ class TestAxisMapApplication:
         device.set_axis_inversion_override(None)
         assert bridge.axis_map == (0, 1, False, True)
 
+    def test_a_device_opened_for_a_role_of_its_own_ignores_the_instances(self, monkeypatch):
+        """A pedals instance opening a device for a calibration gets the
+        joystick's identity axes, not the pedals map."""
+        import telemffb.globals as G
+        monkeypatch.setattr(G, 'device_type', 'pedals', raising=False)
+        monkeypatch.setattr(G, 'system_settings', {}, raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['RZ', 'X', 'Y']
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0,
+                                 role='joystick')
+        assert not hasattr(bridge, 'axis_map')     # identity, never sent
+        assert device.force_axes() == ['RZ', 'X', 'Y']
+
     def test_a_role_on_a_reversed_native_axis_inherits_the_inversion(self, monkeypatch):
         bridge, _ = self._open_with_device_inversion(monkeypatch, 'collective', 'x,y')
         assert bridge.axis_map == (0, 1, True, True)
