@@ -1171,7 +1171,7 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         """Show each DirectInput device row's stored force frame and axis
         inversion (or the pending ones from an earlier change this
         session); hide the controls on every other row."""
-        from telemffb.hw.ffb_dinput import parse_axis_inversion, resolve_force_frame
+        from telemffb.hw.ffb_dinput import resolve_axis_inversion, resolve_force_frame
         for row in self._device_rows():
             device = row.selector.currentData()
             key = self._force_frame_key_for(device)
@@ -1186,8 +1186,10 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
                                            getattr(device, 'product_id', 0))
             row.show_force_frame((frame.mirror_x, frame.mirror_y,
                                   frame.reflect, frame.rotate_deg))
-            row.show_axis_inversion(parse_axis_inversion(
-                self._pending_or_stored(self._axis_inversion_key_for(device), '')))
+            inversion, _ = resolve_axis_inversion(
+                self._pending_or_stored(self._axis_inversion_key_for(device), None),
+                getattr(device, 'vendor_id', 0), getattr(device, 'product_id', 0))
+            row.show_axis_inversion(inversion)
 
     @staticmethod
     def _is_this_instances_device(device) -> bool:

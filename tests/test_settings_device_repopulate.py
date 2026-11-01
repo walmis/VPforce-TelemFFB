@@ -399,6 +399,14 @@ class TestForceFrameControls(TestAxisChooser):
         assert row.force_frame_value() == (False, False, False, 0)
         assert row.axis_inversion_value() == (False, False)
 
+    def test_a_known_device_shows_its_default_inversion(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_AXIS_INVERSIONS, (0x346E, 0x0005), 'y')
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        assert row.axis_inversion_value() == (False, True)
+
     def test_the_stored_frame_is_restored(self, monkeypatch):
         dlg = self._dialog(monkeypatch, extra={self.KEY: 'sy,dr,rot90'})
         self._select_di(dlg.cb_select_j)

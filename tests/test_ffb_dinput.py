@@ -1641,6 +1641,20 @@ class TestForceFrame:
         _, device, _ = self._open(monkeypatch, frame='')
         assert device.force_frame.is_identity
 
+    def test_a_known_devices_axis_inversion_is_the_default_until_stored(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        from telemffb.hw.ffb_dinput import ForceFrame, resolve_axis_inversion, resolve_force_frame
+        # the Brunner CLS-E MK II yoke: inversion and frame measured together
+        assert resolve_axis_inversion(None, 0x25BB, 0x00D4) == ((False, True), True)
+        assert resolve_force_frame(None, 0x25BB, 0x00D4) == (ForceFrame(False, True, False, 0), True)
+        assert resolve_axis_inversion('', 0x25BB, 0x00D4) == ((False, False), False)
+        assert resolve_axis_inversion('x', 0x25BB, 0x00D4) == ((True, False), False)
+        assert resolve_axis_inversion(None, 0x1234, 0x5678) == ((False, False), False)
+        # through a device: the fake bridge's ids made known for the test
+        monkeypatch.setitem(ffb_dinput.KNOWN_AXIS_INVERSIONS, (0x1234, 0x5678), 'y')
+        bridge, _, _ = self._open(monkeypatch)
+        assert bridge.axis_map == (0, 1, False, True)
+
     def test_setting_round_trip(self):
         from telemffb.hw.ffb_dinput import ForceFrame
         frame = ForceFrame.from_setting('sy,dr,rot90')

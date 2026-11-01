@@ -504,7 +504,17 @@ def force_frame_setting_key(vendor_id: int, product_id: int) -> str:
 #: Detect run's log behind it: a wrong default drives the axis the wrong
 #: way.
 KNOWN_FORCE_FRAMES = {
-    (0x25BB, 0x00CA): 'sy,dr,rot90',    # Brunner base, Detect run of 2026-10-14
+    (0x25BB, 0x00CA): 'sy,dr,rot90',    # Brunner FFB-G, Detect run of 2026-10-14
+    (0x25BB, 0x00D4): 'sy',             # Brunner CLS-E MK II yoke, Detect run of 2026-11-01
+}
+
+#: Bases known to read an axis inverted (position and forces), by USB ids,
+#: in the stored form.  Same rule as :data:`KNOWN_FORCE_FRAMES`: used when
+#: nothing is stored, a stored value (an explicit none included) wins.
+#: An entry pairs with the device's known frame: the frame was measured
+#: with this inversion in force.
+KNOWN_AXIS_INVERSIONS = {
+    (0x25BB, 0x00D4): 'y',              # Brunner CLS-E MK II yoke, Detect run of 2026-11-01
 }
 
 
@@ -647,6 +657,19 @@ def resolve_force_frame(stored, vendor_id: int, product_id: int) -> tuple:
     if known is None:
         return ForceFrame(), False
     return ForceFrame.from_setting(known), True
+
+
+def resolve_axis_inversion(stored, vendor_id: int, product_id: int) -> tuple:
+    """((invert_x, invert_y), is_known_default) for a device.  ``stored``
+    is the setting's value: None when nothing is stored, '' for an
+    explicit none.  A stored value wins; with none, the device's entry in
+    :data:`KNOWN_AXIS_INVERSIONS`; else neither axis."""
+    if stored is not None:
+        return parse_axis_inversion(stored), False
+    known = KNOWN_AXIS_INVERSIONS.get((int(vendor_id or 0), int(product_id or 0)))
+    if known is None:
+        return (False, False), False
+    return parse_axis_inversion(known), True
 
 
 def resolve_axis_map(role, choice, actuators):
@@ -1488,6 +1511,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._axis_map_reapply = False
         self._force_frame = ForceFrame()
         self._force_frame_is_default = False
+        self._axis_inversion_is_default = False
         # a frame in force instead of the stored one (calibration), or None
         self._force_frame_override: Optional[ForceFrame] = None
         # an axis inversion in force instead of the stored one, or None
@@ -1585,7 +1609,9 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
                             f"{self.bridge.last_error()}")
         else:
             self._axis_map_state = desired
-            logging.info(f"DirectInput axis map ({role}): {described}")
+            source = (" (known-device default; run Detect to verify)"
+                      if self._axis_inversion_is_default else "")
+            logging.info(f"DirectInput axis map ({role}): {described}{source}")
             if recover:
                 self.recover_effects("the FFB axis map changed")
 
@@ -1623,14 +1649,18 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._apply_axis_map(recover=True)
 
     def _desired_axis_inversion(self) -> Tuple[bool, bool]:
+        self._axis_inversion_is_default = False
         if self._axis_inversion_override is not None:
             return self._axis_inversion_override
         settings = getattr(G, 'system_settings', None)
         if settings is None or not self.info.vendor_id:
             return (False, False)
         try:
-            return parse_axis_inversion(settings.get(axis_inversion_setting_key(
-                self.info.vendor_id, self.info.product_id), ''))
+            stored = settings.get(axis_inversion_setting_key(
+                self.info.vendor_id, self.info.product_id), None)
+            inversion, self._axis_inversion_is_default = resolve_axis_inversion(
+                stored, self.info.vendor_id, self.info.product_id)
+            return inversion
         except Exception:
             logging.exception("DirectInput axis inversion resolution failed; "
                               "using none")
