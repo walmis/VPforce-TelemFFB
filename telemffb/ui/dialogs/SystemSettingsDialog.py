@@ -1185,7 +1185,7 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
                                            getattr(device, 'vendor_id', 0),
                                            getattr(device, 'product_id', 0))
             row.show_force_frame((frame.mirror_x, frame.mirror_y,
-                                  frame.rotate_deg))
+                                  frame.reflect, frame.rotate_deg))
             row.show_axis_inversion(parse_axis_inversion(
                 self._pending_or_stored(self._axis_inversion_key_for(device), '')))
 
@@ -1333,7 +1333,8 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         if outcome is None:
             return
         frame, inversion = outcome
-        row.show_force_frame((frame.mirror_x, frame.mirror_y, frame.rotate_deg))
+        row.show_force_frame((frame.mirror_x, frame.mirror_y, frame.reflect,
+                              frame.rotate_deg))
         row.show_axis_inversion(inversion)
 
     def _slot_rows(self):

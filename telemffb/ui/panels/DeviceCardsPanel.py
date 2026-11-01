@@ -286,7 +286,7 @@ class DeviceRow(QWidget):
         self.frame_separator.setFixedWidth(16)
         self.frame_separator.setVisible(False)
         options.addWidget(self.frame_separator)
-        self.frame_label = QLabel('Forces:')
+        self.frame_label = QLabel('Springs:')
         self.frame_mirror_x = QCheckBox('Mirror X')
         self.frame_mirror_x.setObjectName(
             selector_name.replace('cb_select', 'cb_frame_mx'))
@@ -295,9 +295,20 @@ class DeviceRow(QWidget):
             selector_name.replace('cb_select', 'cb_frame_my'))
         for box, axis in ((self.frame_mirror_x, 'X'), (self.frame_mirror_y, 'Y')):
             box.setToolTip(
-                f"Reverse the forces on the {axis} axis only"
-                "\nFor a base whose forces run backwards while its axis moves correctly.")
-        self.frame_rotate_label = QLabel('Rotation:')
+                f"Reverse the springs on the {axis} axis.\nFor a base whose "
+                "springs pull toward the wrong side while its position "
+                "reads correctly.")
+        # the direction corrections: a fore/aft reflection, then a
+        # rotation.  Independent of the springs: a device can get one
+        # right and the other wrong.
+        self.frame_direction_label = QLabel('Directions:')
+        self.frame_reflect = QCheckBox('Reflect')
+        self.frame_reflect.setObjectName(
+            selector_name.replace('cb_select', 'cb_frame_dr'))
+        self.frame_reflect.setToolTip(
+            "Swap the fore and aft directions of constant and periodic "
+            "forces, before the rotation.\nFor a base that pushes forward "
+            "when told aft while its springs are right.")
         self.frame_rotate = QComboBox()
         self.frame_rotate.setObjectName(
             selector_name.replace('cb_select', 'cb_frame_rot'))
@@ -307,7 +318,6 @@ class DeviceRow(QWidget):
             "Rotate the direction of constant and periodic forces.\n"
             "For a base that reads the direction angle from a different "
             "reference than the DirectInput standard defines.")
-        self.frame_rotate_label.setToolTip(self.frame_rotate.toolTip())
         self.frame_calibrate = QPushButton('Detect…')
         self.frame_calibrate.setObjectName(
             selector_name.replace('cb_select', 'btn_frame_cal'))
@@ -433,18 +443,20 @@ class DeviceRow(QWidget):
 
     def _frame_widgets(self):
         return (self.frame_label, self.frame_mirror_x, self.frame_mirror_y,
-                self.frame_rotate_label, self.frame_rotate, self.frame_calibrate)
+                self.frame_direction_label, self.frame_reflect, self.frame_rotate,
+                self.frame_calibrate)
 
     def show_force_frame(self, frame):
         """Show the force-frame controls set to ``frame`` = (mirror_x,
-        mirror_y, rotate_deg); None hides them (not a DirectInput
-        device)."""
+        mirror_y, reflect, rotate_deg); None hides them (not a
+        DirectInput device)."""
         show = frame is not None
         for w in self._frame_widgets():
             w.setVisible(show)
-        mirror_x, mirror_y, rotate = frame if show else (False, False, 0)
+        mirror_x, mirror_y, reflect, rotate = frame if show else (False, False, False, 0)
         for box, value in ((self.frame_mirror_x, mirror_x),
-                           (self.frame_mirror_y, mirror_y)):
+                           (self.frame_mirror_y, mirror_y),
+                           (self.frame_reflect, reflect)):
             box.blockSignals(True)
             box.setChecked(bool(value))
             box.blockSignals(False)
@@ -455,12 +467,14 @@ class DeviceRow(QWidget):
         self._refresh_options_row()
 
     def force_frame_value(self):
-        """(mirror_x, mirror_y, rotate_deg), or None while the controls are
-        hidden (isHidden, not isVisibleTo; see axis_choice_value)."""
+        """(mirror_x, mirror_y, reflect, rotate_deg), or None while the
+        controls are hidden (isHidden, not isVisibleTo; see
+        axis_choice_value)."""
         if self.frame_rotate.isHidden():
             return None
         return (self.frame_mirror_x.isChecked(),
                 self.frame_mirror_y.isChecked(),
+                self.frame_reflect.isChecked(),
                 int(self.frame_rotate.currentData() or 0))
 
     def device_icon(self) -> str:

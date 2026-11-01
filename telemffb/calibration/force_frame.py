@@ -26,8 +26,9 @@ Sequence:
    other axis, is a device the frame cannot describe.
 3. Direction.  Against a light centering spring, a constant force at 0
    then at 90 degrees deflects the stick; the deflection angles give the
-   device's rotation and whether its directions are reflected.  The
-   reflection must agree with the springs' mirrors.
+   device's rotation and whether its directions are reflected.  Springs
+   and directions are corrected independently: a device may get one
+   right and the other wrong.
 4. Verification.  With the derived frame in force, pushes at 180 and
    270 must deflect the stick forward and right.  The input check already
    tied the reported position to the physical stick, so this is the
@@ -219,10 +220,6 @@ OUTCOMES = {
         "Detection stopped",
         "The device's force directions do not turn with the commanded "
         "direction, so no single correction fits."),
-    'reflect_mismatch': (
-        "Detection stopped",
-        "The device reflects force directions differently from its axis "
-        "springs, so no single correction fits."),
     'verify_wrong': (
         "Detection stopped",
         "With the correction applied, a test force moved the stick in the "
@@ -277,23 +274,18 @@ def snap_quadrant(angle: float, tolerance: float) -> Optional[int]:
 
 def derive_frame(mirror_x: bool, mirror_y: bool, psi_0: int, psi_90: int
                  ) -> Tuple[Optional[ForceFrame], str]:
-    """The frame under which a device that mirrors the given axes and
-    pushes at ``psi_0`` for a 0 degree force and ``psi_90`` for 90
-    renders standard directions; or (None, the OUTCOMES key saying why
-    not)."""
+    """The frame under which a device whose springs mirror the given axes
+    and that pushes at ``psi_0`` for a 0 degree force and ``psi_90`` for
+    90 renders standard springs and directions; or (None, the OUTCOMES
+    key saying why not).  Directions that turn with the command are a
+    rotation; directions that turn against it are a reflection and a
+    rotation; the springs' mirrors are their own correction."""
     delta = (psi_90 - psi_0) % 360
     if delta == 90:
-        sense = 1
-    elif delta == 270:
-        sense = -1
-    else:
-        return None, 'no_turn'
-    frame_sense = -1 if mirror_x != mirror_y else 1
-    if frame_sense != sense:
-        return None, 'reflect_mismatch'
-    base = (-sense * psi_0) % 360
-    rotate = (base - (180 if mirror_y else 0)) % 360
-    return ForceFrame(mirror_x, mirror_y, rotate), ""
+        return ForceFrame(mirror_x, mirror_y, False, (-psi_0) % 360), ""
+    if delta == 270:
+        return ForceFrame(mirror_x, mirror_y, True, (psi_0 - 180) % 360), ""
+    return None, 'no_turn'
 
 
 class ForceFrameCalibrator:

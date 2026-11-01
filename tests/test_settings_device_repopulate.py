@@ -396,14 +396,14 @@ class TestForceFrameControls(TestAxisChooser):
         assert row.force_frame_value() is None
         assert row.axis_inversion_value() is None
         self._select_di(dlg.cb_select_j)
-        assert row.force_frame_value() == (False, False, 0)
+        assert row.force_frame_value() == (False, False, False, 0)
         assert row.axis_inversion_value() == (False, False)
 
     def test_the_stored_frame_is_restored(self, monkeypatch):
-        dlg = self._dialog(monkeypatch, extra={self.KEY: 'my,rot90'})
+        dlg = self._dialog(monkeypatch, extra={self.KEY: 'sy,dr,rot90'})
         self._select_di(dlg.cb_select_j)
         row = dlg.device_cards.cards['joystick'].primary_row
-        assert row.force_frame_value() == (False, True, 90)
+        assert row.force_frame_value() == (False, True, True, 90)
 
     def test_the_joystick_row_has_them_too(self, monkeypatch):
         dlg = self._dialog(monkeypatch)
@@ -418,7 +418,7 @@ class TestForceFrameControls(TestAxisChooser):
         row.frame_mirror_x.setChecked(True)
         row.frame_rotate.setCurrentIndex(row.frame_rotate.findData(180))
         dlg._stage_force_frames()
-        assert dlg._pending_devpaths[self.KEY] == 'mx,rot180'
+        assert dlg._pending_devpaths[self.KEY] == 'sx,rot180'
 
     def test_a_native_device_row_stages_nothing(self, monkeypatch):
         dlg = self._dialog(monkeypatch)
@@ -460,14 +460,14 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(SystemSettingsDialog, '_force_frame_calibration_blockers',
                             staticmethod(lambda device: []))
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: (ForceFrame(False, True, 90), (False, True)))
+                            lambda self, device, name: (ForceFrame(False, True, True, 90), (False, True)))
         monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
         dlg._calibrate_force_frame(row)
-        assert row.force_frame_value() == (False, True, 90)
+        assert row.force_frame_value() == (False, True, True, 90)
         assert row.axis_inversion_value() == (False, True)
         dlg._stage_force_frames()
         dlg._stage_axis_inversions()
-        assert dlg._pending_devpaths[self.KEY] == 'my,rot90'
+        assert dlg._pending_devpaths[self.KEY] == 'sy,dr,rot90'
         assert dlg._pending_devpaths['dinput_axis_invert_346E_0005'] == 'y'
 
     class _OpenedDevice:
@@ -514,7 +514,7 @@ class TestForceFrameControls(TestAxisChooser):
         joystick, the run drives that object, and it is released after."""
         from telemffb.hw.ffb_dinput import ForceFrame
         dlg, row, opened, handed, saves = self._unheld_run(
-            monkeypatch, (ForceFrame(True, False, 0), (False, False)))
+            monkeypatch, (ForceFrame(True), (False, False)))
         dlg._calibrate_force_frame(row)
         assert saves == []
         assert len(opened.instances) == 1
@@ -522,13 +522,13 @@ class TestForceFrameControls(TestAxisChooser):
         assert device.guid == '{0d1e55b2-f16f-11cf-88cb-001111000030}'
         assert device.role == 'joystick'
         assert handed == [device] and device.released
-        assert row.force_frame_value() == (True, False, 0)
+        assert row.force_frame_value() == (True, False, False, 0)
 
     def test_a_cancelled_run_still_releases_the_opened_device(self, monkeypatch):
         dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
         dlg._calibrate_force_frame(row)
         assert handed and opened.instances[0].released
-        assert row.force_frame_value() == (False, False, 0)
+        assert row.force_frame_value() == (False, False, False, 0)
 
     def test_a_device_that_will_not_open_runs_nothing(self, monkeypatch):
         dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
@@ -589,12 +589,12 @@ class TestForceFrameControls(TestAxisChooser):
 
         def run(self, device, name):
             during.append((list(toggles), list(freed), list(timeouts)))
-            return ForceFrame(False, True, 90), (False, False)
+            return ForceFrame(False, True, True, 90), (False, False)
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration', run)
         dlg._calibrate_force_frame(row)
         assert during == [([True], [1], [1])]          # paused, freed, quieted before the run
         assert toggles == [True, False]                 # and resumed after
-        assert row.force_frame_value() == (False, True, 90)
+        assert row.force_frame_value() == (False, True, True, 90)
 
     def test_declining_the_pause_runs_nothing(self, monkeypatch):
         from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
@@ -643,4 +643,4 @@ class TestForceFrameControls(TestAxisChooser):
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Ok))
         dlg._calibrate_force_frame(row)
         assert opened == []
-        assert row.force_frame_value() == (False, False, 0)
+        assert row.force_frame_value() == (False, False, False, 0)

@@ -504,7 +504,7 @@ def force_frame_setting_key(vendor_id: int, product_id: int) -> str:
 #: Detect run's log behind it: a wrong default drives the axis the wrong
 #: way.
 KNOWN_FORCE_FRAMES = {
-    (0x25BB, 0x00CA): 'my,rot90',       # Brunner base, Detect run of 2026-10-14
+    (0x25BB, 0x00CA): 'sy,dr,rot90',    # Brunner base, Detect run of 2026-10-14
 }
 
 
@@ -514,51 +514,71 @@ class ForceFrame:
     DirectInput convention (a direction is where the force comes from,
     clockwise from north; a condition is per axis, in input units).
 
-    ``mirror_x`` / ``mirror_y`` reflect the force frame across an axis:
-    a direction angle is reflected, and a condition on that axis has its
-    center offset negated and its positive and negative halves swapped.
-    The input reading is untouched: this is for a base whose forces run
-    backwards while its position reads right (the role-level axis
-    inversion flips both).  ``rotate_deg`` turns the direction angle
-    after the mirrors; conditions carry no angle and ignore it.
+    Springs and force directions are corrected independently - a device
+    can get one right and the other wrong (the Brunner CLS-E yoke pulls
+    its Y springs to the wrong side while its forces push the right way).
+    ``mirror_x`` / ``mirror_y`` reverse the conditions on an axis: the
+    center offset is negated and the positive and negative halves are
+    swapped.  ``reflect`` swaps a direction angle fore and aft (0 and 180
+    trade places, 90 and 270 stay), and ``rotate_deg`` then turns it;
+    together they cover every way a device can turn or mirror the
+    direction angle.  The input reading is untouched: this is for a base
+    whose forces are reversed while its position reads right (the axis
+    inversion flips both).
     """
     mirror_x: bool = False
     mirror_y: bool = False
+    reflect: bool = False
     rotate_deg: int = 0
 
     ROTATIONS = (0, 90, 180, 270)
 
     @property
     def is_identity(self) -> bool:
-        return not (self.mirror_x or self.mirror_y or self.rotate_deg)
+        return not (self.mirror_x or self.mirror_y or self.reflect or self.rotate_deg)
 
     @classmethod
     def from_setting(cls, value) -> "ForceFrame":
-        """Parse the stored form (``mx``, ``my``, ``rot<deg>`` tokens,
-        comma separated); anything unreadable reads as identity."""
-        mirror_x = mirror_y = False
+        """Parse the stored form: ``sx`` / ``sy`` (springs mirrored),
+        ``dr`` (directions reflected), ``rot<deg>`` tokens, comma
+        separated.  The earlier ``mx`` / ``my`` tokens mirrored an axis's
+        springs and reflected its directions together and still read
+        that way.  Anything unreadable reads as identity."""
+        mirror_x = mirror_y = reflect = False
         rotate = 0
         for token in str(value or '').lower().replace(';', ',').split(','):
             token = token.strip()
-            if token == 'mx':
+            if token == 'sx':
                 mirror_x = True
+            elif token == 'sy':
+                mirror_y = True
+            elif token == 'dr':
+                reflect = not reflect
+            elif token == 'mx':
+                # springs on X, and directions negated: -d = (180 - d) + 180
+                mirror_x = True
+                reflect = not reflect
+                rotate = (rotate + 180) % 360
             elif token == 'my':
                 mirror_y = True
+                reflect = not reflect
             elif token.startswith('rot'):
                 try:
                     deg = int(token[3:]) % 360
                 except ValueError:
                     continue
                 if deg in cls.ROTATIONS:
-                    rotate = deg
-        return cls(mirror_x, mirror_y, rotate)
+                    rotate = (rotate + deg) % 360
+        return cls(mirror_x, mirror_y, reflect, rotate)
 
     def to_setting(self) -> str:
         tokens = []
         if self.mirror_x:
-            tokens.append('mx')
+            tokens.append('sx')
         if self.mirror_y:
-            tokens.append('my')
+            tokens.append('sy')
+        if self.reflect:
+            tokens.append('dr')
         if self.rotate_deg:
             tokens.append(f'rot{self.rotate_deg}')
         return ','.join(tokens)
@@ -568,18 +588,18 @@ class ForceFrame:
             return 'standard'
         parts = []
         if self.mirror_x:
-            parts.append('X mirrored')
+            parts.append('X springs mirrored')
         if self.mirror_y:
-            parts.append('Y mirrored')
+            parts.append('Y springs mirrored')
+        if self.reflect:
+            parts.append('directions reflected')
         if self.rotate_deg:
-            parts.append(f'direction rotated {self.rotate_deg}\u00b0')
+            parts.append(f'directions rotated {self.rotate_deg}\u00b0')
         return ', '.join(parts)
 
     def direction(self, deg: int) -> int:
         """A direction angle as the device must receive it."""
-        if self.mirror_x:
-            deg = -deg
-        if self.mirror_y:
+        if self.reflect:
             deg = 180 - deg
         return (deg + self.rotate_deg) % 360
 
@@ -588,7 +608,8 @@ class ForceFrame:
         """``params`` as the device should receive them.  ``single_axis``
         names the one logical axis ('X'/'Y') a device is mapped to, where
         the bridge takes direction from the magnitude's sign instead of
-        the angle.  Identity returns ``params`` itself."""
+        the angle: a frame that turns that axis's standard angle onto its
+        opposite negates the force.  Identity returns ``params`` itself."""
         if self.is_identity:
             return params
         out = DibEffectParams.from_buffer_copy(bytes(params))
@@ -603,8 +624,8 @@ class ForceFrame:
                         block.negative_saturation, block.positive_saturation)
             return out
         if single_axis is not None:
-            mirrored = self.mirror_x if single_axis == 'X' else self.mirror_y
-            if mirrored:
+            standard = 270 if single_axis == 'X' else 0
+            if self.direction(standard) == (standard + 180) % 360:
                 if effect_type == EFFECT_CONSTANT:
                     out.constant_magnitude = -out.constant_magnitude
                 else:

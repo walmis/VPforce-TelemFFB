@@ -129,11 +129,11 @@ class TestDialog:
         dlg = ForceFrameCalibrationDialog(device)
         dlg._start()
         cal = dlg.calibrator
-        cal.candidate = ForceFrame(False, True, 90)
+        cal.candidate = ForceFrame(False, True, True, 90)
         cal._enter(Step.DONE, None)
         dlg._tick()
-        assert dlg.result == ForceFrame(False, True, 90)
+        assert dlg.result == ForceFrame(False, True, True, 90)
         results = []
         dlg.accepted.connect(lambda: results.append(dlg.result))
         dlg._close_clicked()               # the Close button after success
-        assert results == [ForceFrame(False, True, 90)]
+        assert results == [ForceFrame(False, True, True, 90)]

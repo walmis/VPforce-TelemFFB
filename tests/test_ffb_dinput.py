@@ -1630,33 +1630,46 @@ class TestForceFrame:
     def test_a_known_device_starts_with_its_default_until_a_setting_is_stored(self, monkeypatch):
         from telemffb.hw import ffb_dinput
         from telemffb.hw.ffb_dinput import ForceFrame, resolve_force_frame
-        assert resolve_force_frame(None, 0x25BB, 0x00CA) == (ForceFrame(False, True, 90), True)
+        assert resolve_force_frame(None, 0x25BB, 0x00CA) == (ForceFrame(False, True, True, 90), True)
         assert resolve_force_frame('', 0x25BB, 0x00CA) == (ForceFrame(), False)
-        assert resolve_force_frame('mx', 0x25BB, 0x00CA) == (ForceFrame(True, False, 0), False)
+        assert resolve_force_frame('sx', 0x25BB, 0x00CA) == (ForceFrame(True), False)
         assert resolve_force_frame(None, 0x1234, 0x5678) == (ForceFrame(), False)
         # through a device: the fake bridge's ids made known for the test
-        monkeypatch.setitem(ffb_dinput.KNOWN_FORCE_FRAMES, (0x1234, 0x5678), 'my,rot90')
+        monkeypatch.setitem(ffb_dinput.KNOWN_FORCE_FRAMES, (0x1234, 0x5678), 'sy,dr,rot90')
         _, device, _ = self._open(monkeypatch, frame=None)
-        assert device.force_frame == ForceFrame(False, True, 90)
+        assert device.force_frame == ForceFrame(False, True, True, 90)
         _, device, _ = self._open(monkeypatch, frame='')
         assert device.force_frame.is_identity
 
     def test_setting_round_trip(self):
         from telemffb.hw.ffb_dinput import ForceFrame
-        frame = ForceFrame.from_setting('my,rot90')
-        assert frame == ForceFrame(False, True, 90)
+        frame = ForceFrame.from_setting('sy,dr,rot90')
+        assert frame == ForceFrame(False, True, True, 90)
+        assert frame.to_setting() == 'sy,dr,rot90'
         assert ForceFrame.from_setting(frame.to_setting()) == frame
+        assert ForceFrame.from_setting('sy') == ForceFrame(False, True)
         assert ForceFrame.from_setting('').is_identity
         assert ForceFrame.from_setting(None).is_identity
         assert ForceFrame.from_setting('nonsense,rot45').is_identity
         assert ForceFrame().to_setting() == ''
+
+    def test_the_earlier_tokens_mirror_springs_and_directions_together(self):
+        """``mx`` / ``my`` were written when one flag did both; a stored
+        value keeps the direction map it had."""
+        from telemffb.hw.ffb_dinput import ForceFrame
+        my = ForceFrame.from_setting('my,rot90')
+        assert my == ForceFrame(False, True, True, 90)
+        mx = ForceFrame.from_setting('mx')
+        assert mx == ForceFrame(True, False, True, 180)
+        assert [mx.direction(d) for d in (0, 90, 180, 270)] == [0, 270, 180, 90]
+        assert ForceFrame.from_setting('mx,my') == ForceFrame(True, True, False, 180)
 
     def test_the_brunner_frame_turns_every_direction(self):
         """Mirror Y then +90: the angle a base that pushes TOWARD the
         angle, counter-clockwise from +X, must be sent to push the way
         DirectInput's angle means."""
         from telemffb.hw.ffb_dinput import ForceFrame
-        frame = ForceFrame(mirror_y=True, rotate_deg=90)
+        frame = ForceFrame(mirror_y=True, reflect=True, rotate_deg=90)
         assert [frame.direction(d) for d in (0, 90, 180, 270)] == [270, 180, 90, 0]
 
     def test_a_constant_force_reaches_the_bridge_through_the_frame(self, monkeypatch):
@@ -1798,8 +1811,8 @@ class TestLiveCalibrationDevice:
     def test_the_frame_override_reaches_the_device(self, monkeypatch):
         from telemffb.hw.ffb_dinput import ForceFrame
         bridge, device, live = self._open(monkeypatch)
-        live.set_frame(ForceFrame(False, True, 90))
-        assert device.force_frame == ForceFrame(False, True, 90)
+        live.set_frame(ForceFrame(False, True, True, 90))
+        assert device.force_frame == ForceFrame(False, True, True, 90)
         live.set_frame(None)
         assert device.force_frame.is_identity
         live.set_axis_inversion((True, False))

@@ -104,8 +104,14 @@ class FakeBase:
     def constant(self, magnitude, direction_deg):
         self._maybe_fault('constant')
         frame = self.frame or ForceFrame()
-        sent = ForceFrame(*self.inversion, 0).direction(frame.direction(direction_deg))
-        psi = math.radians((self.sense * sent + self.rotation) % 360)
+        sent = frame.direction(direction_deg)
+        # the axis map's inversion reflects the polar direction as the
+        # bridge does: X negates the angle, Y reflects it fore and aft
+        if self.inversion[0]:
+            sent = -sent
+        if self.inversion[1]:
+            sent = 180 - sent
+        psi = math.radians((self.sense * (sent % 360) + self.rotation) % 360)
         self.push = (-magnitude * math.sin(psi), magnitude * math.cos(psi))
 
     def stop_all(self):
@@ -212,9 +218,12 @@ class TestHelpers:
 
     @pytest.mark.parametrize("mx,my,psi0,psi90,expected", [
         (False, False, 0, 90, ForceFrame()),
-        (False, True, 270, 180, ForceFrame(False, True, 90)),   # Brunner FFB-G
-        (False, False, 90, 180, ForceFrame(False, False, 270)),
-        (True, True, 180, 270, ForceFrame(True, True, 0)),
+        (False, True, 270, 180, ForceFrame(False, True, True, 90)),   # Brunner base
+        (False, False, 90, 180, ForceFrame(False, False, False, 270)),
+        (True, True, 180, 270, ForceFrame(True, True, False, 180)),
+        # springs and directions disagree: each gets its own correction
+        (False, True, 0, 90, ForceFrame(False, True, False, 0)),      # Brunner CLS-E yoke
+        (False, False, 0, 270, ForceFrame(False, False, True, 180)),
     ])
     def test_derive_frame(self, mx, my, psi0, psi90, expected):
         frame, why = derive_frame(mx, my, psi0, psi90)
@@ -224,18 +233,17 @@ class TestHelpers:
         frame, why = derive_frame(False, False, 0, 180)
         assert frame is None and why
 
-    def test_derive_frame_refuses_a_reflection_the_springs_lack(self):
-        frame, why = derive_frame(False, False, 0, 270)
-        assert frame is None and why
-
 
 class TestSuccessfulRuns:
     @pytest.mark.parametrize("base_kwargs,expected", [
         ({}, ForceFrame()),
-        ({'mirror_y': True, 'sense': -1, 'rotation': 270}, ForceFrame(False, True, 90)),
-        ({'sense': 1, 'rotation': 90}, ForceFrame(False, False, 270)),
-        ({'mirror_x': True, 'mirror_y': True, 'rotation': 180}, ForceFrame(True, True, 0)),
-        ({'mirror_x': True, 'sense': -1, 'rotation': 0}, ForceFrame(True, False, 0)),
+        ({'mirror_y': True, 'sense': -1, 'rotation': 270}, ForceFrame(False, True, True, 90)),
+        ({'sense': 1, 'rotation': 90}, ForceFrame(False, False, False, 270)),
+        ({'mirror_x': True, 'mirror_y': True, 'rotation': 180}, ForceFrame(True, True, False, 180)),
+        ({'mirror_x': True, 'sense': -1, 'rotation': 0}, ForceFrame(True, False, True, 180)),
+        # the Brunner CLS-E yoke: Y springs reversed, directions standard
+        ({'mirror_y': True}, ForceFrame(False, True, False, 0)),
+        ({'sense': -1, 'rotation': 0}, ForceFrame(False, False, True, 180)),
     ])
     def test_the_derived_frame_corrects_the_base(self, base_kwargs, expected):
         base = FakeBase(**base_kwargs)
@@ -550,13 +558,6 @@ class TestRefusals:
         run(cal, base)
         assert cal.step is Step.FAILED
         assert cal.failure == OUTCOMES['no_release'][1]
-
-    def test_reflected_directions_with_standard_springs_are_unsupported(self):
-        base = FakeBase(sense=-1, rotation=0)
-        cal = ForceFrameCalibrator(base)
-        run(cal, base)
-        assert cal.step is Step.FAILED
-        assert cal.stage_states()[Stage.DIRECTIONS] == 'failed'
 
     def test_a_base_that_changes_under_verification_applies_nothing(self):
         """The derived frame is checked on the device: a base whose
