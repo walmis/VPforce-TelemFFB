@@ -263,12 +263,34 @@ class Aircraft(
             probe.sample(axis, reported, command)
         probe.poll()
 
+    @staticmethod
+    def _wheels_by_name(telem_data: BaseTelemetryData) -> None:
+        """On MSFS 2024, take WeightOnWheels from the wheels' names when they
+        read their own wheels.  A modular aircraft keeps its wheels wherever
+        the merge put them (the C172SP's are contact points 7, 8, 9), so
+        points 0-2 read nothing.  A name the aircraft lacks resolves to
+        point 0, so when Wheel_Left and Wheel_Right both echo point 0 in the
+        same frame the names mean nothing and 0-2 stand, as on every
+        2020-format aircraft.  Stateless and per frame: in the air every
+        value is zero and the choice does not matter."""
+        named = telem_data.get('WheelsByName')
+        wow = telem_data.get('WeightOnWheels')
+        if not (isinstance(named, (list, tuple)) and len(named) == 3
+                and isinstance(wow, (list, tuple)) and wow):
+            return
+        point0 = wow[0]
+        if named[1] == point0 and named[2] == point0:
+            return
+        telem_data['WeightOnWheels'] = list(named)
+
     @override
     def on_telemetry(self, telem_data: BaseTelemetryData):
         self.effects["pause_spring"].destroy()
 
         if telem_data.InHangar:
             return
+
+        self._wheels_by_name(telem_data)
 
         self._probe_axis_jitter(telem_data)
         self._sync_runtime_simvar(

@@ -447,6 +447,8 @@ class SimConnectManager(threading.Thread):
         SimVarArray("RelWind", "RELATIVE WIND VELOCITY BODY <>", "meter/second", keywords= ("X", "Y", "Z")),
         SimVarArray("VelWorld", "VELOCITY WORLD <>", "meter/second", keywords= ("X", "Y", "Z")),
         SimVarArray("WeightOnWheels", "CONTACT POINT COMPRESSION", "Number", min=0, max=2),
+        SimVarArray("WheelsByName", "CONTACT POINT COMPRESSION:'Wheel_<>'_n", "Number",
+                    keywords=("Central", "Left", "Right")),
         SimVarArray("Flaps", "TRAILING EDGE FLAPS <> PERCENT", "Percent Over 100", keywords=("LEFT", "RIGHT")),
         SimVarArray("Gear", "GEAR <> POSITION", "Percent Over 100", keywords=("LEFT", "RIGHT")),
         SimVarArray("RetractableGear", "IS GEAR RETRACTABLE", "bool"),
@@ -1235,6 +1237,9 @@ class SimConnectManager(threading.Thread):
                         logging.info("MSFS telemetry resumed: stop condition cleared")
                     self._stop_state = False
                     self._stop_reasons = ()
+                    if self.connected_version != "MSFS2024":
+                        # refused by 2020: the slots hold their initial zeros
+                        data.pop("WheelsByName", None)
                     self.emit_packet(data)
             else:
                 # dbprint("green", f"**DEBUG*** got dispatch for OLD request: {recv.dwRequestID} defID: {recv.dwDefineID} | currrent defID: {self.def_id}")

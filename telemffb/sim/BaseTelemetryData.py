@@ -462,6 +462,14 @@ class BaseTelemetryData:
     BMS: estimated from gear pos & on_ground — [left, nose, right].  
     """
 
+    WheelsByName: Optional[List[float]]
+    """Wheel compression read by the names MSFS 2024 gives contact points:
+    [Wheel_Central, Wheel_Left, Wheel_Right].
+    MSFS 2024 only.  The MSFS aircraft uses it for WeightOnWheels when the
+    names read their own wheels rather than echoing contact point 0 (what a
+    name the aircraft lacks resolves to).
+    """
+
     SimOnGround: Optional[int]
     """Whether the aircraft is on the ground.  
     DCS: calculated from weight-on-wheels in TelemFFB.lua — 0 or 1.  
