@@ -82,3 +82,39 @@ class TestButtonVisibility:
         b = self._refresh(self._window(), monkeypatch, loaded=True, offline=False, sm=sm)
         assert not b.isHidden()
         assert 'DCS / PropellerAircraft / (class defaults)' in b.toolTip()
+
+
+class TestEntryAutoSelect:
+    """toggle_offline_mode on a stand-in window: entering offline mode picks
+    the only offered sim on the master's broadcast path alone."""
+
+    def _enter(self, monkeypatch, *, master, broadcast):
+        picks = []
+        noop = lambda *a, **k: None
+        win = SimpleNamespace(
+            offline_editor=SimpleNamespace(reset_for_entry=noop, setVisible=noop,
+                                           select_only_sim=lambda: picks.append(True)),
+            header_panel=SimpleNamespace(set_offline=noop, set_notes_state=noop),
+            settings_layout=SimpleNamespace(clear_layout=noop),
+            tab_widget=SimpleNamespace(setCurrentIndex=noop),
+            refresh_offline_editor_button=noop,
+        )
+        monkeypatch.setattr(G, 'main_window', win, raising=False)
+        monkeypatch.setattr(G, 'master_instance', master, raising=False)
+        monkeypatch.setattr(G, 'settings_mgr',
+                            SimpleNamespace(offline_mode=False, go_offline=noop), raising=False)
+        monkeypatch.setattr(G, 'app_state', SimpleNamespace(set_active_settings=noop,
+                                                            reset_sim_status=noop), raising=False)
+        monkeypatch.setattr(G, 'ipc_instance', SimpleNamespace(send_broadcast_message=noop),
+                            raising=False)
+        MainWindow.toggle_offline_mode(win, True, broadcast=broadcast)
+        return picks
+
+    def test_master_broadcasting_picks(self, monkeypatch):
+        assert self._enter(monkeypatch, master=True, broadcast=True)
+
+    def test_profile_manager_path_does_not_pick(self, monkeypatch):
+        assert not self._enter(monkeypatch, master=True, broadcast=False)
+
+    def test_child_does_not_pick(self, monkeypatch):
+        assert not self._enter(monkeypatch, master=False, broadcast=True)

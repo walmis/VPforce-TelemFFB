@@ -275,7 +275,10 @@ class OfflineEditorPanel(QWidget):
 
     def select_only_sim(self) -> None:
         """With nothing selected and exactly one sim offered, select it
-        (running the normal sim cascade)."""
+        (running the normal sim cascade).  Master only: children mirror the
+        master's selection."""
+        if not G.master_instance:
+            return
         if not self.selected_sim and self.offline_sim.count() == 2:
             self.offline_sim.setCurrentIndex(1)
 

@@ -251,12 +251,22 @@ class TestEnabledSimsOnly:
         panel.reset_for_entry()
         assert _sim_keys(panel) == ['', 'DCS', 'MSFS']
 
-    def test_a_single_enabled_sim_is_picked(self, panel, system_settings, fake_settings_mgr):
+    def test_a_single_enabled_sim_is_picked(self, panel, system_settings, fake_settings_mgr,
+                                            monkeypatch):
+        monkeypatch.setattr(G, 'master_instance', True, raising=False)
         system_settings.enabled = {'DCS'}
         panel.reset_for_entry()
         panel.select_only_sim()
         assert panel.selected_sim == 'DCS'
         assert fake_settings_mgr.offline_scope == 'SIM'
+
+    def test_a_child_does_not_pick_a_sim_itself(self, panel, system_settings, fake_settings_mgr):
+        # panel fixture already sets G.master_instance False
+        system_settings.enabled = {'DCS'}
+        panel.reset_for_entry()
+        panel.select_only_sim()
+        assert panel.selected_sim == ''
+        assert fake_settings_mgr.offline_scope is None
 
     def test_two_enabled_sims_pick_nothing(self, panel):
         panel.reset_for_entry()
@@ -294,6 +304,7 @@ class TestRefreshSims:
 
     def test_drops_a_sim_no_longer_offered(self, panel, system_settings, monkeypatch,
                                            fake_settings_mgr):
+        monkeypatch.setattr(G, 'master_instance', True, raising=False)
         system_settings.enabled = {'MSFS'}
         monkeypatch.setattr(OfflineEditorPanel, 'offline_show_all_sims', True)
         panel.reset_for_entry()
@@ -303,7 +314,7 @@ class TestRefreshSims:
         # DCS is gone; the one remaining sim is picked
         assert _sim_keys(panel) == ['', 'MSFS']
         assert panel.selected_sim == 'MSFS'
-        assert panel.offline_scope_label.text() == "Editing SIM Defaults (MSFS)"
+        assert fake_settings_mgr.offline_scope == 'SIM'
 
 
 class TestFilterNameList:
