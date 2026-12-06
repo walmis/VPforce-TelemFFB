@@ -16,7 +16,7 @@ Sequence:
 1. Input check.  A moderate centering spring holds the stick at center
    (a zero-offset spring reads the same in every frame); the user pushes
    forward, then right, and lets go.  The reported movement must follow.
-   A reversed reading is a device axis that runs the other way: it is
+   A reversed reading is an inverted device axis: it is
    inverted through the device (position and forces both) and the pushes
    are read again; a swapped reading stops the run.  A stick that the
    spring drives to a stop instead is a base the frame cannot describe.
@@ -33,6 +33,23 @@ Sequence:
    270 must deflect the stick forward and right.  The input check already
    tied the reported position to the physical stick, so this is the
    physical check.
+
+A child role (pedals, collective, trim wheel) runs a single-axis
+sequence on the one logical axis its effects address, whatever axes the
+device has: one push, that axis's spring, a force search, one
+verification, with the prompts worded for the role - the user knows
+which way their collective goes down, not which way the stick under it
+points.  The push is judged on that axis alone; the other may move with
+the hand.  The search sends a constant force at the axis's standard
+angle and reads where the device moves: on the axis the standard way,
+done; on the axis the wrong way, the opposite angle is the one; on the
+other axis, that angle and its opposite are out and the next quadrant is
+tried.  The frame is the axis's spring mirror and, independently, the
+rotation that puts the angle found under the standard one.  On a device
+the bridge drives on one axis alone the angle is dropped and direction
+lives in the magnitude's sign, so there is nothing to search: a positive
+force must move the axis positive, and one that moves it negative is a
+half turn.
 
 Every stimulus ramps up over half a second rather than stepping on, and
 is sent again every tick once at its value: a device reset mid-run drops
@@ -74,6 +91,11 @@ class CalibrationDevice(Protocol):
         """Read and render through this inversion of the device's X and Y
         axes instead of the stored one; None restores the stored one."""
 
+    def single_axis_device(self) -> bool:
+        """Whether the bridge drives the device on one logical axis alone,
+        where a force's direction is its magnitude's sign and the
+        direction angle is dropped."""
+
     def spring(self, x: Optional[AxisSpring], y: Optional[AxisSpring]) -> None:
         """Play one spring with these per-axis blocks (None: no force on
         that axis)."""
@@ -92,10 +114,13 @@ class Step(enum.Enum):
     IDLE = "idle"
     INPUT_FORWARD = "input_forward"
     INPUT_RIGHT = "input_right"
+    INPUT_AFT = "input_aft"
     SPRING_X = "spring_x"
     SPRING_Y = "spring_y"
     DIRECTION_0 = "direction_0"
     DIRECTION_90 = "direction_90"
+    DIRECTION_270 = "direction_270"
+    VERIFY_0 = "verify_0"
     VERIFY_180 = "verify_180"
     VERIFY_270 = "verify_270"
     #: the run is over; the stick is being centered before the effects stop
@@ -115,14 +140,30 @@ class Stage(enum.Enum):
 
 STAGE_OF_STEP = {
     Step.INPUT_FORWARD: Stage.INPUT, Step.INPUT_RIGHT: Stage.INPUT,
+    Step.INPUT_AFT: Stage.INPUT,
     Step.SPRING_X: Stage.SPRINGS, Step.SPRING_Y: Stage.SPRINGS,
     Step.DIRECTION_0: Stage.DIRECTIONS, Step.DIRECTION_90: Stage.DIRECTIONS,
-    Step.VERIFY_180: Stage.VERIFY, Step.VERIFY_270: Stage.VERIFY,
+    Step.DIRECTION_270: Stage.DIRECTIONS,
+    Step.VERIFY_0: Stage.VERIFY, Step.VERIFY_180: Stage.VERIFY,
+    Step.VERIFY_270: Stage.VERIFY,
 }
 
+#: the two-axis run
 STEP_ORDER = (Step.INPUT_FORWARD, Step.INPUT_RIGHT, Step.SPRING_X,
               Step.SPRING_Y, Step.DIRECTION_0, Step.DIRECTION_90,
               Step.VERIFY_180, Step.VERIFY_270)
+
+#: the single-axis run, by the logical axis the role maps
+SINGLE_AXIS_STEPS = {
+    'X': (Step.INPUT_RIGHT, Step.SPRING_X, Step.DIRECTION_270, Step.VERIFY_270),
+    'Y': (Step.INPUT_AFT, Step.SPRING_Y, Step.DIRECTION_0, Step.VERIFY_0),
+}
+
+#: the direction an input step asks the user to push, as a quadrant angle
+INPUT_WANTED = {Step.INPUT_FORWARD: 180, Step.INPUT_RIGHT: 270, Step.INPUT_AFT: 0}
+
+#: the angle a force takes to move each single axis positive, by convention
+SINGLE_AXIS_WANTED = {'X': 270, 'Y': 0}
 
 #: physical direction a push at each quadrant angle moves the stick
 DIRECTION_NAMES = {0: "aft", 90: "left", 180: "forward", 270: "right"}
@@ -183,7 +224,7 @@ OUTCOMES = {
     'swapped_input': (
         "Detection stopped",
         "The device reported the pushes on the other axis, as listed below.  "
-        "Its X and Y axes are assigned the wrong way round; correct the axis "
+        "Its X and Y axes are swapped; correct the axis "
         "assignment in the device's software, and then run the detection again."),
     'no_release': (
         "Detection stopped",
@@ -224,14 +265,31 @@ OUTCOMES = {
         "Detection stopped",
         "With the correction applied, a test force moved the stick in the "
         "wrong direction.  Nothing was changed."),
+    'no_direction': (
+        "Detection stopped",
+        "A test force was tried in every direction and none moved the axis "
+        "as expected."),
 }
 
-#: what the user reads while a run is under way: (headline, body)
+#: what the user reads while a run is under way: (headline, body).  A
+#: ``<key>_<role>`` entry replaces ``<key>`` for that role.
 PROMPTS = {
     'center': (
         "Center the stick",
         "Let the stick settle at center under the spring, then take your "
         "hand off it."),
+    'center_pedals': (
+        "Center the pedals",
+        "Let the pedals settle at center under the spring, then take your "
+        "feet off them."),
+    'center_collective': (
+        "Let the collective settle",
+        "Let the collective settle under the spring, then take your hand "
+        "off it."),
+    'center_trimwheel': (
+        "Let the trim wheel settle",
+        "Let the trim wheel settle under the spring, then take your hand "
+        "off it."),
     'push_forward': (
         "Push the stick forward",
         "Push it fully forward and hold it there until the direction has "
@@ -240,13 +298,51 @@ PROMPTS = {
         "Push the stick right",
         "Push it fully to the right and hold it there until the direction "
         "has been read."),
+    'push_aft': (
+        "Pull the stick aft",
+        "Pull it fully aft and hold it there until the direction has "
+        "been read."),
+    'push_right_pedals': (
+        "Press the right pedal",
+        "Press the right pedal fully and hold it there until the direction "
+        "has been read."),
+    'push_aft_collective': (
+        "Move the collective fully down",
+        "Move it fully down and hold it there until the direction has "
+        "been read."),
+    'push_aft_trimwheel': (
+        "Roll the trim wheel fully nose-up",
+        "Roll it fully toward nose-up and hold it there until the "
+        "direction has been read."),
     'release': (
         "Let go of the stick",
         "Let go and let the spring return the stick to center."),
+    'release_pedals': (
+        "Take your feet off the pedals",
+        "Let the spring return the pedals to center."),
+    'release_collective': (
+        "Let go of the collective",
+        "Let go and let the spring return the collective to center."),
+    'release_trimwheel': (
+        "Let go of the trim wheel",
+        "Let go and let the spring return the trim wheel to center."),
     'measuring': (
         "Measuring",
         "Keep your hands off the stick."),
+    'measuring_pedals': (
+        "Measuring",
+        "Keep your feet off the pedals."),
+    'measuring_collective': (
+        "Measuring",
+        "Keep your hands off the collective."),
+    'measuring_trimwheel': (
+        "Measuring",
+        "Keep your hands off the trim wheel."),
 }
+
+#: the push prompt of each input step
+PUSH_PROMPT = {Step.INPUT_FORWARD: 'push_forward', Step.INPUT_RIGHT: 'push_right',
+               Step.INPUT_AFT: 'push_aft'}
 
 
 class _Phase(enum.Enum):
@@ -352,8 +448,19 @@ class ForceFrameCalibrator:
     #: the constant force, first try and retry
     DIRECTION_FORCES = (0.3, 0.45)
 
-    def __init__(self, device: CalibrationDevice):
+    def __init__(self, device: CalibrationDevice, axis: Optional[str] = None,
+                 role: str = 'joystick'):
+        """``axis`` ('X' or 'Y') runs the single-axis sequence on that
+        logical axis; None the two-axis one.  ``role`` words the prompts."""
         self.device = device
+        self.axis = axis
+        self.role = role
+        #: the angle the direction step's force is sent at; a single-axis
+        #: search moves it between quadrants
+        self._probe = 0
+        self._tried: set = set()
+        self._steps = SINGLE_AXIS_STEPS[axis] if axis else STEP_ORDER
+        self._input_steps = tuple(s for s in self._steps if s in INPUT_WANTED)
         self.step = Step.IDLE
         self.headline = ""
         self.prompt = ""
@@ -459,7 +566,7 @@ class ForceFrameCalibrator:
         try:
             # measured from no inversion: a stored one never shapes the result
             self.device.set_axis_inversion((False, False))
-            self._enter(Step.INPUT_FORWARD, now)
+            self._enter(self._steps[0], now)
         except Exception:
             logging.exception("force frame calibration faulted")
             self._fail('error', now)
@@ -511,14 +618,16 @@ class ForceFrameCalibrator:
         self.detail = ""
         self._release_since = None
         self._at_stop_since = None
-        if step in (Step.INPUT_FORWARD, Step.INPUT_RIGHT):
+        if step in INPUT_WANTED:
             self._set_frame(ForceFrame())
             self._ramp_spring(self.CENTER_SPRING, self.CENTER_SPRING, now)
             self._set_phase(_Phase.WAIT_CENTER, now)
             self._say('center')
-        elif step in (Step.SPRING_X, Step.SPRING_Y, Step.DIRECTION_0,
-                      Step.DIRECTION_90, Step.VERIFY_180, Step.VERIFY_270):
+        elif step in STAGE_OF_STEP:
             self._say('measuring')
+            if STAGE_OF_STEP[step] in (Stage.DIRECTIONS, Stage.VERIFY):
+                self._probe = self._act_angle()
+                self._tried = set()
             self._begin_center(now)
         elif step is Step.DONE:
             self._finish(Step.DONE, now)
@@ -526,15 +635,15 @@ class ForceFrameCalibrator:
     def _next_step(self):
         if self.detail:
             logging.info("Force frame calibration, %s: %s" % (self.step.value, self.detail))
-        index = STEP_ORDER.index(self.step)
+        index = self._steps.index(self.step)
         now = self._samples[-1][0] if self._samples else self._phase_start
-        if index + 1 < len(STEP_ORDER):
-            self._enter(STEP_ORDER[index + 1], now)
+        if index + 1 < len(self._steps):
+            self._enter(self._steps[index + 1], now)
         else:
             self._enter(Step.DONE, now)
 
     def _say(self, key: str):
-        self.headline, self.prompt = PROMPTS[key]
+        self.headline, self.prompt = PROMPTS.get("%s_%s" % (key, self.role), PROMPTS[key])
 
     def _set_phase(self, phase: _Phase, now: float):
         self._phase = phase
@@ -687,7 +796,7 @@ class ForceFrameCalibrator:
     # input check
 
     def _on_input(self, now: float, axes: Axes):
-        expect_x = self.step is Step.INPUT_RIGHT
+        wanted = INPUT_WANTED[self.step]
         if self._phase is _Phase.WAIT_CENTER:
             if now - self._phase_start > self.INPUT_TIMEOUT_S:
                 self._fail('no_center', now)
@@ -708,7 +817,7 @@ class ForceFrameCalibrator:
                     return
                 self.rest = reading
                 self._set_phase(_Phase.WAIT_PUSH, now)
-                self._say('push_right' if expect_x else 'push_forward')
+                self._say(PUSH_PROMPT[self.step])
             return
         if self._phase is _Phase.WAIT_PUSH:
             if now - self._phase_start > self.INPUT_TIMEOUT_S:
@@ -716,14 +825,21 @@ class ForceFrameCalibrator:
                 return
             x = axes[0] - self.rest[0]
             y = axes[1] - self.rest[1]
-            if max(abs(x), abs(y)) < self.PUSH_EXCURSION:
-                return
-            if abs(x) >= abs(y):
-                read = 270 if x > 0 else 90
+            if self.axis is not None:
+                # one axis under test; the other moves with the hand
+                d = x if self.axis == 'X' else y
+                if abs(d) < self.PUSH_EXCURSION:
+                    return
+                read = ((270 if d > 0 else 90) if self.axis == 'X'
+                        else (0 if d > 0 else 180))
             else:
-                read = 0 if y > 0 else 180
-            wanted = 270 if expect_x else 180
-            # judged after both pushes, so one verdict names every axis
+                if max(abs(x), abs(y)) < self.PUSH_EXCURSION:
+                    return
+                if abs(x) >= abs(y):
+                    read = 270 if x > 0 else 90
+                else:
+                    read = 0 if y > 0 else 180
+            # judged after the last push, so one verdict names every axis
             self.input_reads[wanted] = read
             logging.info("Force frame calibration, %s: rest (%.3f, %.3f), push read "
                          "(%.3f, %.3f) = %s, asked for %s"
@@ -746,7 +862,7 @@ class ForceFrameCalibrator:
                     self._moved_once = True
                     wrong = [(wanted, read) for wanted, read in self.input_reads.items()
                              if wanted != read]
-                    if self.step is Step.INPUT_RIGHT and wrong:
+                    if self.step is self._input_steps[-1] and wrong:
                         reads = "; ".join("Pushed %s, read %s"
                                           % (DIRECTION_NAMES[w], DIRECTION_NAMES[r])
                                           for w, r in wrong)
@@ -764,7 +880,7 @@ class ForceFrameCalibrator:
                 self._release_since = None
 
     def _invert_and_recheck(self, wrong, now: float, reads: str):
-        """A reversed reading is a device axis that runs the other way:
+        """A reversed reading is an inverted device axis:
         invert it through the device and read the pushes again.  One
         pass; a reading still reversed after it is a refusal."""
         self._input_pass = 1
@@ -774,7 +890,7 @@ class ForceFrameCalibrator:
                      % (self.step.value, reads, self._inversion_names()))
         self.device.set_axis_inversion(self.inversion)
         self.input_reads.clear()
-        self._enter(Step.INPUT_FORWARD, now)
+        self._enter(self._input_steps[0], now)
         self.detail = "Inverted the %s: reading the pushes again" % self._inversion_names()
 
     def _inversion_names(self) -> str:
@@ -845,7 +961,7 @@ class ForceFrameCalibrator:
     # automatic steps: center, then act
 
     def _begin_center(self, now: float):
-        frame = self.candidate if self.step in (Step.VERIFY_180, Step.VERIFY_270) \
+        frame = self.candidate if STAGE_OF_STEP.get(self.step) is Stage.VERIFY \
             else ForceFrame()
         self._set_frame(frame)
         spring = (self.DIRECTION_SPRING if self.step not in (Step.SPRING_X, Step.SPRING_Y)
@@ -866,11 +982,11 @@ class ForceFrameCalibrator:
                 self._ramp_spring(None, test, now)
         else:
             force = self.DIRECTION_FORCES[min(self._attempt, 1)]
-            self._ramp_constant(force, now, self._act_angle())
+            self._ramp_constant(force, now, self._probe)
 
     def _act_angle(self) -> int:
-        return {Step.DIRECTION_0: 0, Step.DIRECTION_90: 90,
-                Step.VERIFY_180: 180, Step.VERIFY_270: 270}[self.step]
+        return {Step.DIRECTION_0: 0, Step.DIRECTION_90: 90, Step.DIRECTION_270: 270,
+                Step.VERIFY_0: 0, Step.VERIFY_180: 180, Step.VERIFY_270: 270}[self.step]
 
     def _retry_or_fail(self, now: float, outcome: str, detail: str = "") -> None:
         if self._attempt == 0:
@@ -933,7 +1049,94 @@ class ForceFrameCalibrator:
         self.detail = "%s axis: %s" % (name, "mirrored" if mirrored else "standard")
         self._next_step()
 
+    def _evaluate_single_direction(self, now: float, reading: Axes):
+        """The role's one axis.  Its spring's mirror is known from the
+        spring step; this step finds how the device turns the axis's
+        standard direction, independently of it.  On a device driven on
+        that axis alone the angle is dropped: a positive force must move
+        the axis positive, and one that moves it negative is a half turn
+        (the frame's single-axis path then negates the force).  On a
+        device driven on both axes the direction step searches the
+        quadrants for the angle that moves the axis positive and the frame
+        rotates the standard angle onto it.  The verification runs through
+        the frame found."""
+        i = 0 if self.axis == 'X' else 1
+        name = self.axis
+        mirror_x, mirror_y = bool(self.mirror_x), bool(self.mirror_y)
+        wanted = SINGLE_AXIS_WANTED[self.axis]
+        self._log_measurement(reading)
+        if self.device.single_axis_device():
+            moved = reading[i] - self.rest[i]
+            if abs(moved) < self.MOVE_MIN:
+                self._retry_or_fail(now, 'held' if self._moved_once else 'force_still')
+                return
+            self._moved_once = True
+            negative = moved < 0
+            if STAGE_OF_STEP[self.step] is Stage.DIRECTIONS:
+                self.candidate = ForceFrame(mirror_x, mirror_y, False,
+                                            180 if negative else 0)
+                self.detail = "%s force: moved %s; correction: %s" % (
+                    name, "negative" if negative else "positive",
+                    self.candidate.describe())
+                self._next_step()
+            elif negative:
+                self._fail('verify_wrong', now, "%s force: moved negative" % name)
+            else:
+                self.detail = "Verified: a positive force moved %s positive" % name
+                self._next_step()
+            return
+        dx = reading[0] - self.rest[0]
+        dy = reading[1] - self.rest[1]
+        if math.hypot(dx, dy) < self.MOVE_MIN:
+            self._retry_or_fail(now, 'held' if self._moved_once else 'force_still')
+            return
+        self._moved_once = True
+        quadrant = snap_quadrant(push_angle(dx, dy), self.QUADRANT_TOLERANCE_DEG)
+        if quadrant is None:
+            self._retry_or_fail(now, 'force_unclear',
+                                "Stick moved at %.0f\u00b0" % push_angle(dx, dy))
+            return
+        pushed = DIRECTION_NAMES[quadrant]
+        if STAGE_OF_STEP[self.step] is Stage.VERIFY:
+            if quadrant != wanted:
+                self._fail('verify_wrong', now, "%s force: pushed %s" % (name, pushed))
+                return
+            self.detail = "Verified: the force moved %s positive" % name
+            self._next_step()
+            return
+        self._tried.update({self._probe, (self._probe + 180) % 360})
+        if quadrant == wanted:
+            found = self._probe
+        elif quadrant == (wanted + 180) % 360:
+            # the device's directions turn as a whole: the opposite
+            # angle is the one
+            found = (self._probe + 180) % 360
+        else:
+            untried = [a for a in (wanted, (wanted + 90) % 360,
+                                   (wanted + 180) % 360, (wanted + 270) % 360)
+                       if a not in self._tried]
+            if not untried:
+                self._fail('no_direction', now, "%d\u00b0 force: pushed %s"
+                           % (self._probe, pushed))
+                return
+            logging.info("Force frame calibration, %s: %d\u00b0 force pushed %s; "
+                         "trying %d\u00b0" % (self.step.value, self._probe, pushed,
+                                               untried[0]))
+            self._probe = untried[0]
+            self._attempt = 0
+            self.detail = "Force pushed %s: trying %d\u00b0" % (pushed, self._probe)
+            self._begin_center(now)
+            return
+        # mirrors leave the direction angle alone: the rotation is the
+        # whole correction
+        self.candidate = ForceFrame(mirror_x, mirror_y, False, (found - wanted) % 360)
+        self.detail = "Correction: %s" % self.candidate.describe()
+        self._next_step()
+
     def _evaluate_direction(self, now: float, reading: Axes):
+        if self.axis is not None:
+            self._evaluate_single_direction(now, reading)
+            return
         dx = reading[0] - self.rest[0]
         dy = reading[1] - self.rest[1]
         self._log_measurement(reading)
@@ -975,10 +1178,13 @@ class ForceFrameCalibrator:
     _HANDLERS = {
         Step.INPUT_FORWARD: _on_input,
         Step.INPUT_RIGHT: _on_input,
+        Step.INPUT_AFT: _on_input,
         Step.SPRING_X: _on_auto,
         Step.SPRING_Y: _on_auto,
         Step.DIRECTION_0: _on_auto,
         Step.DIRECTION_90: _on_auto,
+        Step.DIRECTION_270: _on_auto,
+        Step.VERIFY_0: _on_auto,
         Step.VERIFY_180: _on_auto,
         Step.VERIFY_270: _on_auto,
         Step.PARKING: _on_parking,

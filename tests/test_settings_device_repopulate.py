@@ -382,6 +382,31 @@ class TestAxisInvert(TestAxisChooser):
         row = dlg.device_cards.cards['pedals'].primary_row
         assert row.axis_invert_value() is True
 
+    def test_the_devices_own_value_is_restored(self, monkeypatch):
+        """Keyed by the device: restored whichever device is saved in
+        the role."""
+        dlg = self._dialog(monkeypatch,
+                           extra={'dinput_invert_pedals_346E_0005': 'x',
+                                  'devpath_pedals': 'dinput:{SOME-OTHER}'})
+        self._select_di(dlg.cb_select_p)
+        row = dlg.device_cards.cards['pedals'].primary_row
+        assert row.axis_invert_value() is True
+
+    def test_the_joysticks_inversion_does_not_reach_a_child_row(self, monkeypatch):
+        dlg = self._dialog(monkeypatch,
+                           extra={'dinput_invert_joystick_346E_0005': 'x,y'})
+        self._select_di(dlg.cb_select_p)
+        row = dlg.device_cards.cards['pedals'].primary_row
+        assert row.axis_invert_value() is False
+
+    def test_the_save_stages_the_devices_value_and_retires_the_role_flag(self, monkeypatch):
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_p)
+        dlg.device_cards.cards['pedals'].primary_row.axis_invert.setChecked(True)
+        dlg._stage_axis_choices()
+        assert dlg._pending_devpaths['dinput_invert_pedals_346E_0005'] == 'x'
+        assert dlg._pending_devpaths['dinput_invert_pedals'] is False
+
 
 class TestForceFrameControls(TestAxisChooser):
     """The force-frame controls (Mirror X, Mirror Y, rotation) show on any
@@ -421,12 +446,40 @@ class TestForceFrameControls(TestAxisChooser):
 
     def test_a_change_is_staged_under_the_device_key(self, monkeypatch):
         dlg = self._dialog(monkeypatch)
-        self._select_di(dlg.cb_select_p)
-        row = dlg.device_cards.cards['pedals'].primary_row
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
         row.frame_mirror_x.setChecked(True)
         row.frame_rotate.setCurrentIndex(row.frame_rotate.findData(180))
         dlg._stage_force_frames()
         assert dlg._pending_devpaths[self.KEY] == 'sx,rot180'
+
+    def test_a_child_row_stages_its_one_mirror_on_the_role_axis(self, monkeypatch):
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_p)
+        row = dlg.device_cards.cards['pedals'].primary_row
+        row.frame_mirror.setChecked(True)
+        dlg._stage_force_frames()
+        assert dlg._pending_devpaths[self.KEY] == 'sx'
+
+    def test_a_child_row_reverse_turns_the_role_axis_half_round(self, monkeypatch):
+        """Reverse on a pedals row: the stored frame then turns the X
+        standard angle onto its opposite, which is a half turn; the rest
+        of the frame is untouched, and an unchanged Reverse moves nothing."""
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_p)
+        row = dlg.device_cards.cards['pedals'].primary_row
+        assert row.force_frame_value() == (False, False, False, 0)
+        row.frame_reverse.setChecked(True)
+        assert row.force_frame_value() == (False, False, False, 180)
+        dlg._stage_force_frames()
+        assert dlg._pending_devpaths[self.KEY] == 'rot180'
+        # a frame that already reverses the axis shows as such and keeps
+        # its shape while Reverse is left alone
+        row.show_force_frame((False, True, True, 180))
+        assert row.frame_reverse.isChecked()
+        assert row.force_frame_value() == (False, True, True, 180)
+        row.frame_reverse.setChecked(False)
+        assert row.force_frame_value() == (False, True, True, 0)
 
     def test_a_native_device_row_stages_nothing(self, monkeypatch):
         dlg = self._dialog(monkeypatch)
@@ -457,6 +510,13 @@ class TestForceFrameControls(TestAxisChooser):
         assert blockers(device) == ['no FFB device connected']
         assert blockers(dlg.device_cards.cards['pedals'].primary_row.selector.currentData())
 
+    class _HeldDevice:
+        """The instance's own device, as the handler asks it."""
+        axes = ['X', 'Y']
+
+        def force_axes(self):
+            return list(self.axes)
+
     def test_a_calibration_result_fills_the_row(self, monkeypatch):
         from telemffb.hw.ffb_dinput import ForceFrame
         from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
@@ -468,15 +528,16 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(SystemSettingsDialog, '_force_frame_calibration_blockers',
                             staticmethod(lambda device: []))
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: (ForceFrame(False, True, True, 90), (False, True)))
-        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
+                            lambda self, device, name, axis=None, role='joystick':
+                            (ForceFrame(False, True, True, 90), (False, True)))
+        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', self._HeldDevice())
         dlg._calibrate_force_frame(row)
         assert row.force_frame_value() == (False, True, True, 90)
         assert row.axis_inversion_value() == (False, True)
         dlg._stage_force_frames()
         dlg._stage_axis_inversions()
         assert dlg._pending_devpaths[self.KEY] == 'sy,dr,rot90'
-        assert dlg._pending_devpaths['dinput_axis_invert_346E_0005'] == 'y'
+        assert dlg._pending_devpaths['dinput_invert_joystick_346E_0005'] == 'y'
 
     class _OpenedDevice:
         """What the dialog opens for a run on a device it does not hold."""
@@ -485,7 +546,11 @@ class TestForceFrameControls(TestAxisChooser):
 
         def __init__(self, guid, role=None, **kwargs):
             self.guid, self.role, self.released = guid, role, False
+            self.choice = None
             self.instances.append(self)
+
+        def set_axis_choice_override(self, choice):
+            self.choice = choice
 
         def force_axes(self):
             return list(self.axes)
@@ -493,14 +558,15 @@ class TestForceFrameControls(TestAxisChooser):
         def shutdown(self):
             self.released = True
 
-    def _unheld_run(self, monkeypatch, outcome):
-        """A joystick row holding a DirectInput device this instance does
-        not hold, with the run stubbed to return ``outcome``; returns the
-        row, the opened fakes and the devices the run was handed."""
+    def _unheld_run(self, monkeypatch, outcome, card='joystick', axes=('X', 'RZ')):
+        """A row of ``card`` holding a DirectInput device this instance
+        does not hold, with the run stubbed to return ``outcome``; returns
+        the row, the opened fakes, the (device, axis, role) the run was
+        handed, and the saves."""
         from telemffb.ui.dialogs.SystemSettingsDialog import SystemSettingsDialog
-        dlg = self._dialog(monkeypatch)
-        self._select_di(dlg.cb_select_j)
-        row = dlg.device_cards.cards['joystick'].primary_row
+        dlg = self._dialog(monkeypatch, axes=axes)
+        self._select_di(getattr(dlg, 'cb_select_' + card[0]))
+        row = dlg.device_cards.cards[card].primary_row
         monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
         monkeypatch.setattr(G, 'device_di_guid', None, raising=False)
         monkeypatch.setattr(G, 'telem_manager', None, raising=False)
@@ -511,8 +577,8 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(SystemSettingsDialog, 'save_settings',
                             lambda self, close=True: saves.append(close))
 
-        def run(self, device, name):
-            handed.append(device._device)
+        def run(self, device, name, axis=None, role='joystick'):
+            handed.append((device._device, axis, role))
             return outcome
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration', run)
         return dlg, row, opened, handed, saves
@@ -529,7 +595,7 @@ class TestForceFrameControls(TestAxisChooser):
         device = opened.instances[0]
         assert device.guid == '{0d1e55b2-f16f-11cf-88cb-001111000030}'
         assert device.role == 'joystick'
-        assert handed == [device] and device.released
+        assert handed == [(device, None, 'joystick')] and device.released
         assert row.force_frame_value() == (True, False, False, 0)
 
     def test_a_cancelled_run_still_releases_the_opened_device(self, monkeypatch):
@@ -550,7 +616,7 @@ class TestForceFrameControls(TestAxisChooser):
         dlg._calibrate_force_frame(row)
         assert warned == [1] and handed == []
 
-    def test_a_device_without_x_and_y_force_axes_is_refused_and_released(self, monkeypatch):
+    def test_a_single_axis_device_in_the_joystick_slot_is_refused_and_released(self, monkeypatch):
         dlg, row, opened, handed, saves = self._unheld_run(monkeypatch, None)
         opened.axes = ['RZ']
         warned = []
@@ -559,6 +625,46 @@ class TestForceFrameControls(TestAxisChooser):
         dlg._calibrate_force_frame(row)
         assert warned == [1] and handed == []
         assert opened.instances[0].released
+
+    def test_a_child_row_runs_on_the_role_axis_and_fills_its_invert_and_mirror(self, monkeypatch):
+        """Pedals on an Rz-only device: opened under the pedals role, the
+        run drives logical X alone, and its inversion and mirror land on
+        the row's Invert and Mirror, the only such controls a child row
+        shows."""
+        from telemffb.hw.ffb_dinput import ForceFrame
+        dlg, row, opened, handed, saves = self._unheld_run(
+            monkeypatch, (ForceFrame(True, False, False, 0), (True, False)), card='pedals',
+            axes=('RZ',))
+        opened.axes = ['RZ']
+        dlg._calibrate_force_frame(row)
+        device = opened.instances[0]
+        assert device.role == 'pedals'
+        assert device.choice == row.axis_choice_value()
+        assert handed == [(device, 'X', 'pedals')] and device.released
+        assert row.axis_inversion_value() is None
+        assert row.axis_invert_value() is True
+        assert row.frame_mirror.isChecked() and not row.frame_mirror.isHidden()
+        assert not row.frame_reverse.isChecked() and not row.frame_reverse.isHidden()
+        assert row.frame_rotate.isHidden() and row.frame_mirror_x.isHidden()
+        assert row.frame_reflect.isHidden()
+        assert row.force_frame_value() == (True, False, False, 0)
+
+    def test_a_collective_run_replaces_the_device_frame(self, monkeypatch):
+        """A stick as a collective: the run drives logical Y whatever axes
+        the device has, and the frame it derives (a rotation among it)
+        replaces the one stored for the device."""
+        from telemffb.hw.ffb_dinput import ForceFrame
+        dlg, row, opened, handed, saves = self._unheld_run(
+            monkeypatch, (ForceFrame(False, True, False, 180), (False, True)), card='collective',
+            axes=('X', 'Y'))
+        row.show_force_frame((True, False, False, 90))
+        dlg._calibrate_force_frame(row)
+        device = opened.instances[0]
+        assert handed == [(device, 'Y', 'collective')]
+        assert row.axis_invert_value() is True
+        assert row.axis_inversion_value() is None
+        assert row.frame_mirror.isChecked() and row.frame_reverse.isChecked()
+        assert row.force_frame_value() == (False, True, False, 180)
 
     def _detection_env(self, monkeypatch, dlg, aircraft, paused):
         """A connected instance with ``aircraft`` loaded in the telemetry
@@ -569,7 +675,7 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(SystemSettingsDialog, '_is_this_instances_device',
                             staticmethod(lambda device: True))
         monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
-        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', object())
+        monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device', self._HeldDevice())
         monkeypatch.setattr('telemffb.hw.ffb_rhino.HapticEffect.device_alive',
                             staticmethod(lambda: True))
         freed = []
@@ -595,7 +701,7 @@ class TestForceFrameControls(TestAxisChooser):
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes))
         during = []
 
-        def run(self, device, name):
+        def run(self, device, name, axis=None, role='joystick'):
             during.append((list(toggles), list(freed), list(timeouts)))
             return ForceFrame(False, True, True, 90), (False, False)
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration', run)
@@ -615,7 +721,7 @@ class TestForceFrameControls(TestAxisChooser):
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.No))
         opened = []
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: opened.append(1))
+                            lambda self, device, name, axis=None, role='joystick': opened.append(1))
         dlg._calibrate_force_frame(row)
         assert opened == [] and toggles == [] and freed == []
 
@@ -631,7 +737,7 @@ class TestForceFrameControls(TestAxisChooser):
         monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
                             staticmethod(lambda *a, **k: asked.append(1)))
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: (ForceFrame(), (False, False)))
+                            lambda self, device, name, axis=None, role='joystick': (ForceFrame(), (False, False)))
         dlg._calibrate_force_frame(row)
         assert asked == [] and toggles == [] and freed == [1]
 
@@ -646,7 +752,7 @@ class TestForceFrameControls(TestAxisChooser):
                             staticmethod(lambda device: ['no FFB device connected']))
         opened = []
         monkeypatch.setattr(SystemSettingsDialog, '_run_force_frame_calibration',
-                            lambda self, device, name: opened.append(1))
+                            lambda self, device, name, axis=None, role='joystick': opened.append(1))
         monkeypatch.setattr(QtWidgets.QMessageBox, 'warning',
                             staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Ok))
         dlg._calibrate_force_frame(row)

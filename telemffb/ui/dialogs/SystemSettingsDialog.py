@@ -1079,23 +1079,41 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         if not str(path).startswith('dinput:'):
             row.show_axis_choice([])
             return
-        from telemffb.hw.ffb_dinput import (axis_setting_key,
-                                            invert_setting_key)
+        from telemffb.hw.ffb_dinput import (ROLE_LOGICAL_AXIS, axis_setting_key,
+                                            resolve_axis_map)
         names = self._query_ffb_axes(str(path)[len('dinput:'):])
         # the stored choice belongs to the device it was made FOR - the
-        # one saved on disk.  A different selection starts from Auto,
-        # uninverted: its axes are its own.  Cycling back to the saved
-        # device restores the stored choice.
+        # one saved on disk.  A different selection starts from Auto: its
+        # axes are its own.  Cycling back to the saved device restores the
+        # stored choice.
         saved_path = str(G.system_settings.get(f'devpath_{role}', '')
                          or '')
-        if str(path) == saved_path:
+        is_saved = str(path) == saved_path
+        if is_saved:
             stored = str(self._stored_or_pending(axis_setting_key(role),
                                                  'auto') or 'auto')
-            inverted = bool(self._stored_or_pending(
-                invert_setting_key(role), False))
         else:
-            stored, inverted = 'auto', False
+            stored = 'auto'
+        inversion = self._role_axis_inversion(
+            role, dev, resolve_axis_map(role, stored, names), is_saved)
+        inverted = inversion[0 if ROLE_LOGICAL_AXIS.get(role, 'X') == 'X' else 1]
         row.show_axis_choice(names, stored, inverted)
+
+    def _role_axis_inversion(self, role, device, mapping, legacy_applies):
+        """(invert_x, invert_y) of the logical axes for ``device`` in
+        ``role``: its own value (pending from this session, else stored),
+        else the fallbacks.  The role-wide flag of released versions
+        counts only for the device saved in the role, the one it was set
+        for."""
+        from telemffb.hw.ffb_dinput import invert_setting_key, resolve_axis_inversion
+        legacy = legacy_applies and bool(
+            self._stored_or_pending(invert_setting_key(role), False))
+        key = self._axis_inversion_key_for(device, role)
+        stored = self._pending_or_stored(key, None) if key else None
+        inversion, _ = resolve_axis_inversion(
+            stored, getattr(device, 'vendor_id', 0), getattr(device, 'product_id', 0),
+            role, mapping, legacy)
+        return inversion
 
     @staticmethod
     def _request_axis_map_reapply_everywhere():
@@ -1154,14 +1172,15 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         return force_frame_setting_key(*ids)
 
     @classmethod
-    def _axis_inversion_key_for(cls, device):
-        """The axis-inversion setting key of a row's selected device, or
-        None when it is not a DirectInput device (or has no USB ids)."""
+    def _axis_inversion_key_for(cls, device, role='joystick'):
+        """The axis-inversion setting key of a row's selected device in
+        ``role``, or None when it is not a DirectInput device (or has no
+        USB ids)."""
         ids = cls._di_device_ids(device)
         if ids is None:
             return None
         from telemffb.hw.ffb_dinput import axis_inversion_setting_key
-        return axis_inversion_setting_key(*ids)
+        return axis_inversion_setting_key(role, *ids)
 
     def _pending_or_stored(self, key, default):
         return (self._pending_devpaths[key] if key in self._pending_devpaths
@@ -1205,43 +1224,62 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
     def _force_frame_calibration_blockers(cls, device):
         """Why ``device`` cannot be calibrated right now (empty: it can).
         The run drives the device this instance holds when the row holds
-        it, through its X and Y axes; any other DirectInput device is
-        opened for the run.  A connected simulator is not a blocker: the
-        run takes telemetry offline for its duration."""
+        it; any other DirectInput device is opened for the run under the
+        row's role.  A connected simulator is not a blocker: the run takes
+        telemetry offline for its duration."""
         from telemffb.hw.ffb_rhino import HapticEffect
         if cls._di_device_ids(device) is None:
             return ["the detection runs on DirectInput devices only"]
-        if cls._is_this_instances_device(device):
-            if getattr(G, 'device_type', None) != 'joystick':
-                return ["calibration needs the device's X and Y axes: run it "
-                        "from an instance using it as the joystick"]
-            if not HapticEffect.device_alive():
-                return ["no FFB device connected"]
+        if cls._is_this_instances_device(device) and not HapticEffect.device_alive():
+            return ["no FFB device connected"]
         return []
 
-    def _open_for_calibration(self, device):
+    def _row_role(self, row) -> str:
+        """The role ``row``'s device serves: its card's for a primary
+        row, the joystick for an alternate."""
+        for role, card in self.device_cards.cards.items():
+            if row is card.primary_row:
+                return role
+        return 'joystick'
+
+    def _open_for_calibration(self, device, role):
         """A device object of its own for a run on a device this instance
-        does not hold: opened here, released by the caller.  None, with
-        the reason shown, when it cannot be opened (held by another
-        instance, unplugged) or lacks force feedback on X and Y."""
+        does not hold, under ``role`` so its axis map is the role's:
+        opened here, released by the caller.  None, with the reason
+        shown, when it cannot be opened (held by another instance,
+        unplugged) or reports no force feedback axes."""
         from telemffb.hw.ffb_dinput import DInputFFBDevice
         path = getattr(device, 'path', b'') or b''
         if isinstance(path, (bytes, bytearray)):
             path = path.decode(errors='replace')
         guid = str(path)[len('dinput:'):]
         try:
-            opened = DInputFFBDevice(guid, role='joystick')
+            opened = DInputFFBDevice(guid, role=role)
         except Exception as e:
             QMessageBox.warning(self, "Detect Force Directions",
                                 f"Cannot open the device for the detection: {e}")
             return None
-        if not {'X', 'Y'} <= set(opened.force_axes()):
+        if not opened.force_axes():
             opened.shutdown()
             QMessageBox.warning(self, "Detect Force Directions",
-                                "Cannot run the detection: the device has no force "
-                                "feedback on both its X and Y axes.")
+                                "Cannot run the detection: the device reports no "
+                                "force feedback axes.")
             return None
         return opened
+
+    @staticmethod
+    def _calibration_axis(target, role):
+        """The logical axis the run drives: a child role's own axis (its
+        effects address one axis, however many the device has, and the
+        user knows that axis's directions, not the device's), None for the
+        joystick's two-axis run; a refusal string when the joystick's
+        device lacks force feedback on X and Y."""
+        from telemffb.hw.ffb_dinput import ROLE_LOGICAL_AXIS
+        if role != 'joystick':
+            return ROLE_LOGICAL_AXIS.get(role, 'X')
+        if not {'X', 'Y'} <= set(target.force_axes()):
+            return "the joystick needs force feedback on both X and Y"
+        return None
 
     def _quiet_telemetry_for_detection(self):
         """Keep a simulator's forces out of the detection.  With telemetry
@@ -1280,14 +1318,16 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
                     lock.release()
         return restore or (lambda: None)
 
-    def _run_force_frame_calibration(self, device, device_name):
-        """Open the calibration dialog on ``device``; the derived frame,
-        or None when it did not complete."""
+    def _run_force_frame_calibration(self, device, device_name, axis=None,
+                                     role='joystick'):
+        """Open the calibration dialog on ``device``; the derived frame
+        and inversion, or None when it did not complete."""
         from telemffb.ui.dialogs.ForceFrameCalibrationDialog import (
             ForceFrameCalibrationDialog,
         )
         dialog = ForceFrameCalibrationDialog(device, parent=self,
-                                             device_name=device_name)
+                                             device_name=device_name,
+                                             axis=axis, role=role)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             return dialog.result, dialog.inversion
         return None
@@ -1313,17 +1353,39 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         # the row out from under the result, and the DirectInput listing
         # is a device-level call for the drivers to answer mid-measurement
         self._device_watch.stop()
+        role = self._row_role(row)
         opened = None
         outcome = None
+        axis = None
+        held = None
         try:
             if self._is_this_instances_device(device):
                 target = HapticEffect.device
             else:
-                opened = target = self._open_for_calibration(device)
+                opened = target = self._open_for_calibration(device, role)
+            # the run reads the role's axis through the row's chooser as
+            # shown, which the stored setting only matches after a save
+            choice = row.axis_choice_value()
+            if target is not None and choice is not None:
+                target.set_axis_choice_override(choice)
+                if opened is None:
+                    held = target
             if target is not None:
-                outcome = self._run_force_frame_calibration(
-                    LiveCalibrationDevice(target), row.selector.currentText())
+                axis = self._calibration_axis(target, role)
+                if isinstance(axis, str) and axis not in ('X', 'Y'):
+                    QMessageBox.warning(self, "Detect Force Directions",
+                                        "Cannot run the detection: " + axis + ".")
+                else:
+                    outcome = self._run_force_frame_calibration(
+                        LiveCalibrationDevice(target), row.selector.currentText(),
+                        axis, role)
         finally:
+            if held is not None:
+                try:
+                    held.set_axis_choice_override(None)
+                except Exception:
+                    logging.exception("could not restore the stored axis choice "
+                                      "after the detection")
             if opened is not None:
                 opened.shutdown()
             if self.isVisible():
@@ -1337,7 +1399,10 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         frame, inversion = outcome
         row.show_force_frame((frame.mirror_x, frame.mirror_y, frame.reflect,
                               frame.rotate_deg))
-        row.show_axis_inversion(inversion)
+        if axis is None:
+            row.show_axis_inversion(inversion)
+        else:
+            row.set_role_invert(inversion[0 if axis == 'X' else 1])
 
     def _slot_rows(self):
         """Every device row with the role its slot stores under: each
@@ -1365,6 +1430,33 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         for role, row in self._slot_rows():
             self._pending_devpaths[device_name_key(role)] = \
                 row.display_name() if row is not None else ''
+
+    def _stage_axis_choices(self):
+        """Queue each child role's FFB-axis choice and its Invert, the
+        Invert under the selected device's key for the role; a hidden
+        chooser (not a DirectInput device) leaves the stored values alone
+        for the device that set them."""
+        from telemffb.hw.ffb_dinput import (ROLE_LOGICAL_AXIS, axis_inversion_to_setting,
+                                            axis_setting_key, invert_setting_key)
+        for role in self.AXIS_ROLES:
+            row = self.device_cards.cards[role].primary_row
+            value = row.axis_choice_value()
+            if value is not None:
+                self._pending_devpaths[axis_setting_key(role)] = value
+            inverted = row.axis_invert_value()
+            if inverted is None:
+                continue
+            key = self._axis_inversion_key_for(row.selector.currentData(), role)
+            if key is None:
+                # no USB ids to key a device value by
+                self._pending_devpaths[invert_setting_key(role)] = inverted
+                continue
+            primary = ROLE_LOGICAL_AXIS.get(role, 'X')
+            self._pending_devpaths[key] = axis_inversion_to_setting(
+                inverted and primary == 'X', inverted and primary == 'Y')
+            # the device's own value replaces the role-wide flag, which
+            # would otherwise follow the role onto the next device
+            self._pending_devpaths[invert_setting_key(role)] = False
 
     def _stage_force_frames(self):
         """Queue each shown row's force frame under its device's key; a
@@ -3270,17 +3362,7 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         # chooser is hidden (not a DirectInput device) and the stored
         # value, if any, is left alone for the device that set it
         try:
-            from telemffb.hw.ffb_dinput import (axis_setting_key,
-                                                invert_setting_key)
-            for role in self.AXIS_ROLES:
-                row = self.device_cards.cards[role].primary_row
-                value = row.axis_choice_value()
-                if value is not None:
-                    self._pending_devpaths[axis_setting_key(role)] = value
-                inverted = row.axis_invert_value()
-                if inverted is not None:
-                    self._pending_devpaths[invert_setting_key(role)] = \
-                        inverted
+            self._stage_axis_choices()
         except Exception:
             logging.exception('Failed to record FFB axis choices')
         try:

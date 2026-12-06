@@ -38,6 +38,9 @@ class LiveCalibrationDevice:
     def set_axis_inversion(self, value: Optional[Tuple[bool, bool]]) -> None:
         self._device.set_axis_inversion_override(value)
 
+    def single_axis_device(self) -> bool:
+        return self._device.single_mapped_axis() is not None
+
     def _effect(self, current: Optional[DInputEffectHandle],
                 effect_type: int) -> Optional[DInputEffectHandle]:
         """``current`` while it still addresses a device effect, else a new

@@ -853,7 +853,8 @@ class TestLoss:
         monkeypatch.setattr('telemffb.hw.ffb_dinput.QTimer', NoTimer)
         monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
         monkeypatch.setattr(G, 'system_settings',
-                            {axis_inversion_setting_key(0x1234, 0x5678): 'y'}, raising=False)
+                            {axis_inversion_setting_key('joystick', 0x1234, 0x5678): 'y'},
+                            raising=False)
         bridge = FakeDIBridge()
         bridge.actuator_axes = ['X', 'Y']
         device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
@@ -1125,7 +1126,12 @@ class TestAxisMapResolution:
         assert self._resolve('pedals', 'auto', ['RZ']) == ('RZ', None)
 
     def test_an_explicit_choice_is_applied_as_given(self):
-        assert self._resolve('pedals', 'Y', ['X', 'Y']) == ('Y', None)
+        """The role's other axis takes the device's leftover force axis."""
+        assert self._resolve('pedals', 'Y', ['X', 'Y']) == ('Y', 'X')
+        assert self._resolve('collective', 'X', ['X', 'Y']) == ('Y', 'X')
+
+    def test_the_other_axis_takes_the_first_leftover(self):
+        assert self._resolve('pedals', 'auto', ['RZ', 'SL0']) == ('RZ', 'SL0')
 
     def test_collective_on_a_single_axis_device(self):
         """Logical Y carries the force; logical X goes unmapped."""
@@ -1182,7 +1188,7 @@ class TestAxisMapApplication:
 
     def test_an_explicit_choice_reaches_the_bridge(self, monkeypatch):
         bridge = self._open(monkeypatch, 'pedals', ['X', 'Y'], choice='Y')
-        assert bridge.axis_map == (1, -1, False, False)   # X->Y; Y taken, unmapped
+        assert bridge.axis_map == (1, 0, False, False)   # X->Y, Y->X
 
     def test_a_joystick_never_sends_one(self, monkeypatch):
         bridge = self._open(monkeypatch, 'joystick', ['RZ'])
@@ -1223,7 +1229,7 @@ class TestAxisMapApplication:
             def get(self, name, default=None, instance=None):
                 return dict.get(self, name, default)
         monkeypatch.setattr(G, 'system_settings',
-                            S({axis_inversion_setting_key(0x1234, 0x5678): stored}),
+                            S({axis_inversion_setting_key(role, 0x1234, 0x5678): stored}),
                             raising=False)
         bridge = FakeDIBridge()
         bridge.actuator_axes = ['X', 'Y']
@@ -1251,9 +1257,80 @@ class TestAxisMapApplication:
         assert not hasattr(bridge, 'axis_map')     # identity, never sent
         assert device.force_axes() == ['RZ', 'X', 'Y']
 
-    def test_a_role_on_a_reversed_native_axis_inherits_the_inversion(self, monkeypatch):
+    def test_the_calibration_override_inverts_the_logical_axis(self, monkeypatch):
+        """Pedals on Rz: the override names logical X, which the bridge
+        inverts on the mapped native axis."""
+        import telemffb.globals as G
+        monkeypatch.setattr(G, 'device_type', 'pedals', raising=False)
+        monkeypatch.setattr(G, 'system_settings', {}, raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['RZ']
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        assert bridge.axis_map == (5, -1, False, False)
+        device.set_axis_inversion_override((True, False))
+        assert bridge.axis_map == (5, -1, True, False)
+        device.set_axis_inversion_override(None)
+        assert bridge.axis_map == (5, -1, False, False)
+
+    def test_the_axis_choice_override_maps_the_roles_axis(self, monkeypatch):
+        """Pedals on a two-axis device: an unsaved choice of Y puts
+        logical X on native Y for the run, still two-axis, then the
+        stored auto returns."""
+        import telemffb.globals as G
+        monkeypatch.setattr(G, 'device_type', 'pedals', raising=False)
+        monkeypatch.setattr(G, 'system_settings', {}, raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['X', 'Y']
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        device.set_axis_choice_override('Y')
+        assert bridge.axis_map == (1, 0, False, False)
+        assert device.single_mapped_axis() is None
+        device.set_axis_choice_override(None)
+        assert bridge.axis_map == (0, 1, False, False)
+        assert device.single_mapped_axis() is None
+
+    def test_a_stored_value_inverts_the_logical_axes_it_names(self, monkeypatch):
         bridge, _ = self._open_with_device_inversion(monkeypatch, 'collective', 'x,y')
         assert bridge.axis_map == (0, 1, True, True)
+
+    def _open_pedals_on_y(self, monkeypatch, settings):
+        import telemffb.globals as G
+        from telemffb.hw.ffb_dinput import axis_setting_key
+        monkeypatch.setattr(G, 'device_type', 'pedals', raising=False)
+
+        class S(dict):
+            def get(self, name, default=None, instance=None):
+                return dict.get(self, name, default)
+        monkeypatch.setattr(G, 'system_settings',
+                            S({axis_setting_key('pedals'): 'Y', **settings}),
+                            raising=False)
+        bridge = FakeDIBridge()
+        bridge.actuator_axes = ['X', 'Y']
+        DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        return bridge
+
+    def test_the_joysticks_inversion_stays_with_the_joystick(self, monkeypatch):
+        """The same base as pedals on its Y axis: an inversion stored for
+        it as a joystick does not reach the pedals."""
+        from telemffb.hw.ffb_dinput import axis_inversion_setting_key
+        bridge = self._open_pedals_on_y(
+            monkeypatch, {axis_inversion_setting_key('joystick', 0x1234, 0x5678): 'y'})
+        assert bridge.axis_map == (1, 0, False, False)
+
+    def test_the_devices_value_wins_over_the_role_wide_flag(self, monkeypatch):
+        from telemffb.hw.ffb_dinput import axis_inversion_setting_key, invert_setting_key
+        bridge = self._open_pedals_on_y(
+            monkeypatch, {invert_setting_key('pedals'): True,
+                          axis_inversion_setting_key('pedals', 0x1234, 0x5678): ''})
+        assert bridge.axis_map == (1, 0, False, False)
+
+    def test_a_known_native_inversion_follows_the_mapping(self, monkeypatch):
+        """A known reversed native Y lands on logical X when the pedals
+        are mapped onto Y."""
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_AXIS_INVERSIONS, (0x1234, 0x5678), 'y')
+        bridge = self._open_pedals_on_y(monkeypatch, {})
+        assert bridge.axis_map == (1, 0, True, False)
 
 
 class TestLiveAxisMapReapply:
@@ -1289,7 +1366,7 @@ class TestLiveAxisMapReapply:
         settings[axis_setting_key('pedals')] = 'Y'
         device.request_axis_map_reapply()
         device.timerEvent(None)
-        assert bridge.axis_map == (1, -1, False, False)
+        assert bridge.axis_map == (1, 0, False, False)
         assert getattr(bridge, 'reset_calls', 0) == 1   # effects recreated
 
     def test_an_unchanged_map_is_a_noop(self, monkeypatch):
@@ -1302,7 +1379,7 @@ class TestLiveAxisMapReapply:
     def test_reverting_to_identity_is_sent(self, monkeypatch):
         from telemffb.hw.ffb_dinput import axis_setting_key
         bridge, device, settings = self._open(monkeypatch, choice='Y')
-        assert bridge.axis_map == (1, -1, False, False)
+        assert bridge.axis_map == (1, 0, False, False)
         settings[axis_setting_key('pedals')] = 'auto'
         device.request_axis_map_reapply()
         device.timerEvent(None)

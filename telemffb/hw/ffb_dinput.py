@@ -467,17 +467,20 @@ def axis_setting_key(role: str) -> str:
 
 
 def invert_setting_key(role: str) -> str:
-    """Where the role's DirectInput axis-inversion flag is stored - the
-    DI-world equivalent of reversing the axis in VPConfigurator, for
-    hardware that runs its force axis the other way."""
+    """The role-wide inversion flag of released versions, one per role
+    whatever device served it.  Read only as a fallback for a device with
+    nothing stored for the role (see :func:`resolve_axis_inversion`); a
+    save replaces it with the device's own value."""
     return f'dinput_invert_{role}'
 
 
-def axis_inversion_setting_key(vendor_id: int, product_id: int) -> str:
-    """Where a DirectInput device's axis inversion is stored: which of its
-    X and Y axes run the other way (position and forces both).  Keyed by
-    USB ids: a property of the base, whatever role or slot it serves in."""
-    return f'dinput_axis_invert_{vendor_id:04X}_{product_id:04X}'
+def axis_inversion_setting_key(role: str, vendor_id: int, product_id: int) -> str:
+    """Where a DirectInput device's axis inversion in ``role`` is stored:
+    which logical axes read and render reversed (position and forces
+    both).  Keyed by role and USB ids: the same base in another role maps
+    other native axes onto the logical ones, and Detect measures it in
+    the role it serves."""
+    return f'dinput_invert_{role}_{vendor_id:04X}_{product_id:04X}'
 
 
 def parse_axis_inversion(value) -> Tuple[bool, bool]:
@@ -509,10 +512,10 @@ KNOWN_FORCE_FRAMES = {
 }
 
 #: Bases known to read an axis inverted (position and forces), by USB ids,
-#: in the stored form.  Same rule as :data:`KNOWN_FORCE_FRAMES`: used when
-#: nothing is stored, a stored value (an explicit none included) wins.
-#: An entry pairs with the device's known frame: the frame was measured
-#: with this inversion in force.
+#: naming NATIVE axes in the stored form.  Same rule as
+#: :data:`KNOWN_FORCE_FRAMES`: used when nothing is stored, a stored value
+#: (an explicit none included) wins.  An entry pairs with the device's
+#: known frame: the frame was measured with this inversion in force.
 KNOWN_AXIS_INVERSIONS = {
     (0x25BB, 0x00D4): 'y',              # Brunner CLS-E MK II yoke, Detect run of 2026-11-01
 }
@@ -659,17 +662,33 @@ def resolve_force_frame(stored, vendor_id: int, product_id: int) -> tuple:
     return ForceFrame.from_setting(known), True
 
 
-def resolve_axis_inversion(stored, vendor_id: int, product_id: int) -> tuple:
-    """((invert_x, invert_y), is_known_default) for a device.  ``stored``
-    is the setting's value: None when nothing is stored, '' for an
-    explicit none.  A stored value wins; with none, the device's entry in
-    :data:`KNOWN_AXIS_INVERSIONS`; else neither axis."""
+def resolve_axis_inversion(stored, vendor_id: int, product_id: int,
+                           role: str = 'joystick', mapping=None,
+                           legacy: bool = False) -> tuple:
+    """((invert_x, invert_y) of the logical axes, is_known_default) for a
+    device in ``role``.  ``stored`` is the device's value for the role:
+    None when nothing is stored, '' for an explicit none.
+
+    A stored value wins.  With none, a set ``legacy`` (the role-wide flag
+    of released versions) inverts a child role's own axis.  Then the
+    device's :data:`KNOWN_AXIS_INVERSIONS` entry, which names native
+    axes, inverts the logical axes ``mapping`` (the native names for
+    logical X and Y; None for identity) puts on them.  Else neither."""
     if stored is not None:
         return parse_axis_inversion(stored), False
+    primary = ROLE_LOGICAL_AXIS.get(role)
+    if primary is not None and legacy:
+        return (primary == 'X', primary == 'Y'), False
     known = KNOWN_AXIS_INVERSIONS.get((int(vendor_id or 0), int(product_id or 0)))
     if known is None:
         return (False, False), False
-    return parse_axis_inversion(known), True
+    native_x, native_y = parse_axis_inversion(known)
+    x_name, y_name = mapping if mapping is not None else ('X', 'Y')
+
+    def reversed_native(name):
+        return (name == 'X' and native_x) or (name == 'Y' and native_y)
+
+    return (reversed_native(x_name), reversed_native(y_name)), True
 
 
 def resolve_axis_map(role, choice, actuators):
@@ -683,8 +702,10 @@ def resolve_axis_map(role, choice, actuators):
     to configure).  An explicit choice is applied as given - the user
     can see the pulldown, and it only offers axes the device reported.
     The role's OTHER logical axis keeps its identity mapping when that
-    axis exists and is not the one chosen, so two-axis effects keep
-    their second dimension where the hardware has one.
+    axis exists and is not the one chosen, else takes the device's first
+    other force axis: a device with a second force axis always gets
+    two-axis effects.  A one-axis condition on a two-axis PID base (MOZA
+    AB6, Y alone) renders as a spring that drives to a stop.
     """
     primary = ROLE_LOGICAL_AXIS.get(role)
     if primary is None:
@@ -702,9 +723,11 @@ def resolve_axis_map(role, choice, actuators):
     else:
         native = actuators[0]
     secondary_logical = 'Y' if primary == 'X' else 'X'
-    secondary = (secondary_logical
-                 if secondary_logical in actuators
-                 and secondary_logical != native else None)
+    leftovers = [a for a in actuators if a != native]
+    if secondary_logical in leftovers:
+        secondary = secondary_logical
+    else:
+        secondary = leftovers[0] if leftovers else None
     if primary == 'X':
         return (native, secondary)
     return (secondary, native)
@@ -946,9 +969,8 @@ class DIBridge:
     def set_axis_map(self, device: int, x_axis: int, y_axis: int,
                      invert_x: bool = False, invert_y: bool = False) -> int:
         """Point logical X/Y at native axes (AXIS_NAMES indexes, or
-        AXIS_NONE), optionally inverting a logical axis's direction -
-        effects mirrored and the input reading negated, as if the
-        hardware ran the other way."""
+        AXIS_NONE), optionally inverting a logical axis: effects
+        mirrored and the input reading negated together."""
         with self._lock:
             return self._dll.dib_set_axis_map(device, x_axis, y_axis,
                                               int(invert_x), int(invert_y))
@@ -1516,6 +1538,8 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._force_frame_override: Optional[ForceFrame] = None
         # an axis inversion in force instead of the stored one, or None
         self._axis_inversion_override: Optional[Tuple[bool, bool]] = None
+        # an axis choice in force instead of the stored one, or None
+        self._axis_choice_override: Optional[str] = None
 
         self._handle = self.bridge.open(guid)
         self._apply_axis_map()
@@ -1546,13 +1570,12 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         try:
             role = self._axis_role()
             choice = AXIS_SETTING_AUTO
-            inverted = False
             if getattr(G, 'system_settings', None):
                 choice = str(G.system_settings.get(
                     axis_setting_key(role), AXIS_SETTING_AUTO)
                     or AXIS_SETTING_AUTO)
-                inverted = bool(G.system_settings.get(
-                    invert_setting_key(role), False))
+            if self._axis_choice_override is not None:
+                choice = self._axis_choice_override
             mapping = resolve_axis_map(role, choice,
                                        self.bridge.ffb_axes(self._handle))
         except Exception:
@@ -1560,17 +1583,12 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
                               "staying on native X/Y")
             return identity
         x_name, y_name = mapping if mapping is not None else ('X', 'Y')
-        # the role-level inversion belongs to the role's own logical axis;
-        # the device-level one to whichever logical axis a reversed native
-        # axis is mapped to
-        primary = ROLE_LOGICAL_AXIS.get(role, 'X')
-        device_x, device_y = self._desired_axis_inversion()
-
-        def native_reversed(name):
-            return (name == 'X' and device_x) or (name == 'Y' and device_y)
-
-        invert_x = (inverted and primary == 'X') or native_reversed(x_name)
-        invert_y = (inverted and primary == 'Y') or native_reversed(y_name)
+        invert_x, invert_y = self._desired_axis_inversion(role, (x_name, y_name))
+        if self._axis_inversion_override is not None:
+            # a calibration inverts the logical axes it drives, whatever
+            # the stored role and device settings say
+            invert_x, invert_y = self._axis_inversion_override
+            self._axis_inversion_is_default = False
 
         def code(name):
             return (DIBridge.AXIS_NAMES.index(name) if name
@@ -1628,6 +1646,12 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
     def force_frame(self) -> ForceFrame:
         return self._force_frame
 
+    def single_mapped_axis(self) -> Optional[str]:
+        """'X' or 'Y' when the role maps exactly one logical axis (the
+        bridge then takes direction from a force's magnitude and drops
+        the angle), None when both are mapped."""
+        return self._single_mapped_axis()
+
     def _single_mapped_axis(self) -> Optional[str]:
         """The one logical axis the device is mapped to, or None when both
         are mapped (the bridge then takes direction from the angle)."""
@@ -1640,26 +1664,40 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         return None
 
     def set_axis_inversion_override(self, value: Optional[Tuple[bool, bool]]):
-        """Read and render through this inversion of the device's X and Y
-        axes instead of the stored one until this is called with None.
+        """Read and render through this inversion of the logical X and Y
+        axes instead of the stored settings until this is called with None.
         The axis map is re-applied at once and the device's effects are
         re-created (DirectInput fixes an effect's axes at creation); the
         stored setting is untouched.  Main thread only."""
         self._axis_inversion_override = value
         self._apply_axis_map(recover=True)
 
-    def _desired_axis_inversion(self) -> Tuple[bool, bool]:
+    def set_axis_choice_override(self, choice: Optional[str]):
+        """Map the role's logical axis through ``choice`` ('auto' or an
+        AXIS_NAMES entry) instead of the stored setting until this is
+        called with None.  Applied like set_axis_inversion_override; the
+        stored setting is untouched.  Main thread only."""
+        self._axis_choice_override = choice
+        self._apply_axis_map(recover=True)
+
+    def _desired_axis_inversion(self, role: str, mapping) -> Tuple[bool, bool]:
+        """(invert_x, invert_y) of the logical axes: this device's stored
+        value for ``role``, else the fallbacks of resolve_axis_inversion.
+        A device without USB ids has no key of its own: only the role-wide
+        flag applies."""
         self._axis_inversion_is_default = False
-        if self._axis_inversion_override is not None:
-            return self._axis_inversion_override
         settings = getattr(G, 'system_settings', None)
-        if settings is None or not self.info.vendor_id:
+        if settings is None:
             return (False, False)
         try:
-            stored = settings.get(axis_inversion_setting_key(
-                self.info.vendor_id, self.info.product_id), None)
+            legacy = bool(settings.get(invert_setting_key(role), False))
+            stored = None
+            if self.info.vendor_id:
+                stored = settings.get(axis_inversion_setting_key(
+                    role, self.info.vendor_id, self.info.product_id), None)
             inversion, self._axis_inversion_is_default = resolve_axis_inversion(
-                stored, self.info.vendor_id, self.info.product_id)
+                stored, self.info.vendor_id, self.info.product_id,
+                role, mapping, legacy)
             return inversion
         except Exception:
             logging.exception("DirectInput axis inversion resolution failed; "

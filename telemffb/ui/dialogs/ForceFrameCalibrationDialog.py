@@ -27,13 +27,16 @@ class ForceFrameCalibrationDialog(QDialog):
     STAGE_COLORS = {'pending': DISABLED_GRAY, 'active': INFO_BLUE,
                     'done': OK_GREEN, 'failed': ERROR_RED}
 
-    def __init__(self, device: CalibrationDevice, parent=None, device_name=''):
+    def __init__(self, device: CalibrationDevice, parent=None, device_name='',
+                 axis=None, role='joystick'):
         super().__init__(parent)
         self.setWindowTitle("Detect Force Directions")
         self.setWindowFlags(self.windowFlags()
                             & ~Qt.WindowType.WindowContextHelpButtonHint)
         self._device = device
-        self.calibrator = ForceFrameCalibrator(device)
+        self._axis = axis
+        self._role = role
+        self.calibrator = ForceFrameCalibrator(device, axis=axis, role=role)
         self.result = None
         self.inversion = None
         self._close_when_finished = False
@@ -101,7 +104,8 @@ class ForceFrameCalibrationDialog(QDialog):
         device (a push in the wrong direction is worth a second try
         without reopening the dialog)."""
         if self.calibrator.finished:
-            self.calibrator = ForceFrameCalibrator(self._device)
+            self.calibrator = ForceFrameCalibrator(self._device, axis=self._axis,
+                                                   role=self._role)
             self.result = None
             self.inversion = None
             self._close_when_finished = False

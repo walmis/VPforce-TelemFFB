@@ -12,6 +12,7 @@ import math
 import pytest
 
 from telemffb.calibration.force_frame import (
+    PROMPTS,
     OUTCOMES, AxisSpring, ForceFrameCalibrator, Stage, Step, derive_frame,
     push_angle, snap_quadrant,
 )
@@ -41,7 +42,12 @@ class FakeBase:
     def __init__(self, mirror_x=False, mirror_y=False, sense=1, rotation=0,
                  input_mirror_x=False, input_mirror_y=False, anti_restoring=False,
                  swap_condition_axes=False, renders=True,
-                 ignores_inversion=False):
+                 ignores_inversion=False, single_axis=None, force_sign=1):
+        #: single_axis: the one logical axis the role maps; a constant
+        #: force then pushes along it by its magnitude's sign times
+        #: force_sign (the device's own convention; +1 is standard)
+        self.single_axis = single_axis
+        self.force_sign = force_sign
         self.mirror = (mirror_x, mirror_y)
         self.sense = sense
         self.rotation = rotation
@@ -80,6 +86,9 @@ class FakeBase:
         if not self.ignores_inversion:
             self.inversion = value or (False, False)
 
+    def single_axis_device(self):
+        return self.single_axis is not None
+
     def set_frame(self, frame):
         self._maybe_fault('set_frame')
         self.frame = frame
@@ -104,6 +113,17 @@ class FakeBase:
     def constant(self, magnitude, direction_deg):
         self._maybe_fault('constant')
         frame = self.frame or ForceFrame()
+        if self.single_axis is not None:
+            i = 0 if self.single_axis == 'X' else 1
+            standard = 270 if i == 0 else 0
+            m = magnitude
+            if frame.direction(standard) == (standard + 180) % 360:
+                m = -m                      # the frame's single-axis path
+            if self.inversion[i]:
+                m = -m                      # the axis map's inversion
+            m *= self.force_sign            # what the device does with it
+            self.push = (m, 0.0) if i == 0 else (0.0, m)
+            return
         sent = frame.direction(direction_deg)
         # the axis map's inversion reflects the polar direction as the
         # bridge does: X negates the angle, Y reflects it fore and aft
@@ -166,7 +186,8 @@ def obedient_user(cal, base):
             base.hand = None
             base.pos = [0.05, 0.05]
     elif cal.awaiting_push:
-        base.hand = (0.0, -0.9) if cal.step is Step.INPUT_FORWARD else (0.9, 0.0)
+        base.hand = {Step.INPUT_FORWARD: (0.0, -0.9), Step.INPUT_RIGHT: (0.9, 0.0),
+                     Step.INPUT_AFT: (0.0, 0.9)}[cal.step]
     else:
         base.hand = None
 
@@ -409,6 +430,118 @@ class TestSuccessfulRuns:
         assert set(cal.stage_states().values()) == {'pending'}
         run(cal, base)
         assert set(cal.stage_states().values()) == {'done'}
+
+
+class TestSingleAxisRuns:
+    """A device the role maps to one axis: one push, one spring, one
+    positive force and one verification on that logical axis."""
+
+    def test_a_standard_pedal_device_runs_on_x_alone(self):
+        base = FakeBase(single_axis='X')
+        cal = ForceFrameCalibrator(base, axis='X', role='pedals')
+        visited = []
+
+        def user(cal, base):
+            if cal.step not in visited:
+                visited.append(cal.step)
+            obedient_user(cal, base)
+        run(cal, base, user=user)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result.is_identity and cal.inversion == (False, False)
+        assert visited[:4] == [Step.INPUT_RIGHT, Step.SPRING_X, Step.DIRECTION_270,
+                               Step.VERIFY_270]
+        assert base.blocks[1] is None       # the other axis was never driven
+
+    def test_a_mirrored_collective_spring_gets_its_mirror_alone(self):
+        base = FakeBase(single_axis='Y', mirror_y=True)
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result == ForceFrame(False, True, False, 0)
+
+    def test_a_reversed_force_on_a_standard_spring_is_a_half_turn(self):
+        base = FakeBase(single_axis='X', force_sign=-1)
+        cal = ForceFrameCalibrator(base, axis='X', role='pedals')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result == ForceFrame(False, False, False, 180)
+
+    def test_a_mirrored_spring_and_a_reversed_force_are_two_corrections(self):
+        base = FakeBase(single_axis='Y', mirror_y=True, force_sign=-1)
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result == ForceFrame(False, True, False, 180)
+
+    def test_a_reversed_single_axis_is_inverted_and_the_run_completes(self):
+        """Hardware that runs its one axis the other way, position and
+        force: the inversion corrects both and the frame is standard."""
+        base = FakeBase(single_axis='X', input_mirror_x=True, mirror_x=True, force_sign=-1)
+        cal = ForceFrameCalibrator(base, axis='X', role='pedals')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.inversion == (True, False)
+        assert cal.result.is_identity
+
+    def test_the_other_axis_moving_with_the_push_is_not_a_swap(self):
+        """A stick used as a collective: the hand moves its other axis
+        more than the one under test; only the role's axis is read."""
+        base = FakeBase(single_axis='Y')
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+
+        def user(cal, base):
+            obedient_user(cal, base)
+            if cal.awaiting_push:
+                base.hand = (0.95, 0.7)
+        run(cal, base, user=user)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.input_reads == {0: 0}
+
+    def test_a_rotated_two_axis_device_as_a_collective_gets_its_rotation(self):
+        """A stick the role drives on both axes, rotating directions: the
+        search finds the angle that moves Y positive and the frame puts
+        it under 0; the Y spring is standard throughout."""
+        for rotation in (90, 180, 270):
+            base = FakeBase(rotation=rotation)
+            cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+            run(cal, base)
+            assert cal.step is Step.DONE, (rotation, cal.failure)
+            assert cal.result.rotate_deg and base.physical_push(cal.result, 0) == 0, rotation
+            assert not cal.result.mirror_y
+
+    def test_a_mirrored_and_rotated_device_as_a_collective(self):
+        """The Brunner frame (Y mirrored, 90 degrees) found from the
+        collective row: the Y spring reads mirrored, the search finds the
+        angle, and a 0 degree force through the result moves Y positive."""
+        base = FakeBase(mirror_y=True, sense=-1, rotation=90)
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result.mirror_y and cal.result.rotate_deg
+        assert base.physical_push(cal.result, 0) == 0
+        assert base.physical_push(cal.result, 180) == 180
+
+    def test_a_two_axis_device_that_reverses_directions_is_a_half_turn(self):
+        """Standard spring, force at 0 pushing forward: a 180 degree
+        rotation."""
+        base = FakeBase(rotation=180)
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+        run(cal, base)
+        assert cal.step is Step.DONE, cal.failure
+        assert cal.result == ForceFrame(False, False, False, 180)
+
+    def test_prompts_are_worded_for_the_role(self):
+        base = FakeBase(single_axis='Y')
+        cal = ForceFrameCalibrator(base, axis='Y', role='collective')
+        headlines = set()
+
+        def user(cal, base):
+            headlines.add(cal.headline)
+            obedient_user(cal, base)
+        run(cal, base, user=user)
+        assert cal.step is Step.DONE, cal.failure
+        assert PROMPTS['push_aft_collective'][0] in headlines
+        assert PROMPTS['center_collective'][0] in headlines
 
 
 class TestRefusals:
