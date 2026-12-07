@@ -2092,6 +2092,20 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             if effect:
                 effect.invalidate()
 
+    def drop_periodic_effects(self):
+        """Destroy every periodic effect on DirectInput; their owners re-create
+        them on their next start, through a MOZA base's SDK channel while the
+        base is in Force Sensing."""
+        for ref in list(self._effect_handles):
+            effect = ref()
+            if effect and effect.effect_id and effect.type in PERIODIC_EFFECTS:
+                try:
+                    self.bridge.effect_destroy(effect.effect_id)
+                except OSError:
+                    self._note_native_fault("effect_destroy")
+                    return
+                effect.invalidate()
+
     #: longest wait between rebuild attempts while the device stays blocked
     PRIORITY_RETRY_MAX_S = 30.0
 
@@ -2333,6 +2347,10 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         if self._handle is None:
             logging.warning("create_effect: device not connected")
             return None
+        if type in PERIODIC_EFFECTS:
+            moza_channel = MozaBaseModeController.instance().effect_channel(self)
+            if moza_channel is not None:
+                return moza_channel.create_effect(type)
 
         params = _default_params(type)
         while True:
