@@ -39,6 +39,7 @@ from telemffb.ui.dialogs.AdvancedSpringDialog import AdvancedSpringDialog
 from telemffb.ui.dialogs.AdvancedGDialog import AdvancedGDialog
 from telemffb.hw.button_refs import button_binding_label, parse_button_ref
 from telemffb.hw.ffb_rhino import HapticEffect
+from telemffb.hw.moza_base_mode import force_sensing_hidden_settings
 from telemffb.state.app_state import AppState
 from telemffb.utils import validate_vpconf_profile, device_pid_key, dbprint, HiDpiPixmap
 import telemffb.utils as utils
@@ -367,6 +368,15 @@ class SettingsLayout(QGridLayout):
                     item['disabled_reason'] = reason(failing)
         return datalist
 
+    @staticmethod
+    def hide_for_force_sensing(datalist):
+        """Hide what a MOZA base in Force Sensing does not play, when the
+        spring mode is MOZA Force Sensing (see force_sensing_hidden_settings)."""
+        hidden = force_sensing_hidden_settings(datalist)
+        for item in datalist:
+            if item['name'] in hidden:
+                item['is_visible'] = 'false'
+
     def eliminate_invisible(self, datalist):
         newlist = []
         for item in datalist:
@@ -527,6 +537,7 @@ class SettingsLayout(QGridLayout):
         self.add_expanded(sorted_data)
         self.is_visible(sorted_data)
         self.apply_conditional_gates(sorted_data)
+        self.hide_for_force_sensing(sorted_data)
         self.get_parent_indent(sorted_data)
         newlist = self.eliminate_invisible(sorted_data)
 

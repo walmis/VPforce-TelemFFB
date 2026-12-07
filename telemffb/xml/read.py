@@ -202,6 +202,7 @@ class ConfigResolver:
             render_prereq = elem.findtext('render_prereq', '')
             enable_prereq = elem.findtext('enable_prereq', '')
             sliderfactor = elem.findtext('sliderfactor', '1')
+            effecttype = elem.findtext('effecttype', '')
 
             has_any = elem.find('any') is not None
             device_text = 'any' if has_any else dev
@@ -214,7 +215,7 @@ class ConfigResolver:
                 'prereq': prereq, 'render_prereq': render_prereq,
                 'enable_prereq': enable_prereq, 'info': info,
                 'sliderfactor': sliderfactor, 'device_text': device_text,
-                'indent': 0,
+                'effecttype': effecttype, 'indent': 0,
             })
 
         return sorted(data, key=lambda x: float(x['order']))
