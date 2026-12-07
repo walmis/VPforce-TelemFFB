@@ -140,7 +140,7 @@
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
 		<prereq>basic_group</prereq>
-		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off.</info>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel and only vibration effects are felt. The settings of the other effects are hidden, and Trim Following is off.</info>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
 		<joystick>true</joystick>
@@ -416,7 +416,7 @@
 		<datatype>enumlist</datatype>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
-		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel and only vibration effects are felt. The settings of the other effects are hidden, and Trim Following is off. The game's vibrations play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<DCS>true</DCS>
 		<BMS>true</BMS>
 		<joystick>true</joystick>
@@ -457,7 +457,7 @@
 		<order>700.0</order>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
-		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel and only vibration effects are felt. The settings of the other effects are hidden, and Trim Following is off. The game's vibrations play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<IL2>true</IL2>
 		<joystick>true</joystick>
 		<validvalues>IL2_JOYSTICK_SPRING_MODE</validvalues>
@@ -470,7 +470,7 @@
 		<order>700.0</order>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
-		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel and only vibration effects are felt. The settings of the other effects are hidden, and Trim Following is off. The game's vibrations play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<validvalues>IL2K_JOYSTICK_SPRING_MODE</validvalues>
@@ -945,7 +945,7 @@
 		<name>tap_effect_constant_gain</name>
 	</defaults>
 	<defaults>
-		<effecttype>spring</effecttype>
+		<effecttype>periodic</effecttype>
 		<grouping>Spring Mode</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>850.33</order>
@@ -963,7 +963,7 @@
 		<name>tap_effect_periodic</name>
 	</defaults>
 	<defaults>
-		<effecttype>spring</effecttype>
+		<effecttype>periodic</effecttype>
 		<grouping>Spring Mode</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>850.331</order>
@@ -1419,6 +1419,7 @@
 		<joystick>true</joystick>
 	</defaults>
 	<defaults>
+		<effecttype>spring</effecttype>
 		<datatype>float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
@@ -1446,6 +1447,7 @@
 		<datatype>bool</datatype>
 	</defaults>
 	<defaults>
+		<effecttype>spring</effecttype>
 		<datatype>float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
@@ -1459,6 +1461,7 @@
 		<validvalues>0,100</validvalues>
 	</defaults>
 	<defaults>
+		<effecttype>spring</effecttype>
 		<datatype>float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
@@ -1489,6 +1492,7 @@
 		<validvalues>0,100</validvalues>
 	</defaults>
 	<defaults>
+		<effecttype>spring</effecttype>
 		<datatype>float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
@@ -4365,7 +4369,7 @@
 		<value>0.3</value>
 	</defaults>
 	<defaults>
-		<effecttype>periodic</effecttype>
+		<effecttype>constant</effecttype>
 		<grouping>Vibration</grouping>
 		<parentgroup>aerodynamics</parentgroup>
 		<order>11300</order>
@@ -4379,7 +4383,7 @@
 		<value>false</value>
 	</defaults>
 	<defaults>
-		<effecttype>periodic</effecttype>
+		<effecttype>constant</effecttype>
 		<grouping>Vibration</grouping>
 		<parentgroup>aerodynamics</parentgroup>
 		<order>11300.1</order>
@@ -4396,7 +4400,7 @@
 		<value>0.4</value>
 	</defaults>
 	<defaults>
-		<effecttype>periodic</effecttype>
+		<effecttype>constant</effecttype>
 		<grouping>Vibration</grouping>
 		<parentgroup>aerodynamics</parentgroup>
 		<order>11300.2</order>
@@ -4965,9 +4969,23 @@
 		<prereq>ground_group</prereq>
 		<info>Enable/disable runway rumble effect</info>
 		<DCS>true</DCS>
-		<BMS>true</BMS>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<pedals>true</pedals>
+		<value>true</value>
+	</defaults>
+	<defaults>
+		<effecttype>periodic</effecttype>
+		<grouping>Rumble</grouping>
+		<parentgroup>ground</parentgroup>
+		<order>30100</order>
+		<datatype>bool</datatype>
+		<name>runway_rumble_enabled</name>
+		<displayname>Runway Rumble</displayname>
+		<prereq>ground_group</prereq>
+		<info>Enable/disable runway rumble effect</info>
+		<BMS>true</BMS>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<value>true</value>
@@ -4983,9 +5001,25 @@
 		<prereq>runway_rumble_enabled</prereq>
 		<info>Peak runway rumble intensity</info>
 		<DCS>true</DCS>
-		<BMS>true</BMS>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<pedals>true</pedals>
+		<sliderfactor>4.0</sliderfactor>
+		<validvalues>0,100</validvalues>
+		<value>0.9</value>
+	</defaults>
+	<defaults>
+		<effecttype>periodic</effecttype>
+		<grouping>Rumble</grouping>
+		<parentgroup>ground</parentgroup>
+		<order>30100.1</order>
+		<datatype>float</datatype>
+		<name>runway_rumble_intensity</name>
+		<displayname>Runway Rumble</displayname>
+		<prereq>runway_rumble_enabled</prereq>
+		<info>Peak runway rumble intensity</info>
+		<BMS>true</BMS>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<sliderfactor>4.0</sliderfactor>

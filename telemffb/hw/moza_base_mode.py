@@ -28,10 +28,18 @@ The base's FFB source (``Main_CtrlModeSet``) changes only with the mode.  In
 Force Sensing the base ignores DirectInput effects, so the source becomes
 DirectInput and SDK, and TelemFFB's periodic effects (its vibrations, the
 game's tapped ones included) play through the SDK
-(:class:`MozaEffectChannel`).  A switch back to DirectInput sets the source
-to DirectInput, as MOZA Cockpit's DirectInput mode does, and re-creates
-TelemFFB's effects, since a switch drops every effect on the base.  At exit
-a base in Force Sensing goes back to DirectInput.
+(:class:`MozaEffectChannel`); every other effect is held, not created
+(``DInputFFBDevice.holds_effect``), and their settings are hidden
+(:func:`force_sensing_hidden_settings`).  A switch back to DirectInput sets
+the source to DirectInput, as MOZA Cockpit's DirectInput mode does, and
+re-creates TelemFFB's effects, the held ones included, since a switch drops
+every effect on the base.  At exit a base in Force Sensing goes back to
+DirectInput.
+
+Debug: the registry value ``mozaSimulateForceSensing`` = 1 under
+``HKCU/SOFTWARE/VPForce/TelemFFB`` offers the spring mode on a MOZA base
+without Force Sensing and pretends its mode switches; the FFB source and the
+effects follow as on a base that has it.  Read once, at the first use.
 
 All SDK parameter work runs on one worker thread: every call waits on MOZA's
 DeviceService.
@@ -40,7 +48,7 @@ DeviceService.
 import logging
 import threading
 import weakref
-from collections import deque
+from collections import defaultdict, deque
 from typing import Callable, Optional
 
 import telemffb.globals as G
@@ -48,6 +56,7 @@ from telemffb.hw import moza_sdk
 from telemffb.hw.ffb_rhino import HapticEffect
 from telemffb.hw.moza_effect_channel import MozaEffectChannel
 from telemffb.utils.misc import schedule_on_main_thread
+from telemffb.utils.settings import read_all_system_settings
 
 MOZA_VENDOR_ID = 0x346E
 
@@ -69,6 +78,16 @@ CONFIRM_READS = 10
 CONFIRM_INTERVAL_S = 0.2
 #: how long exit waits for a base in Force Sensing to return to DirectInput
 EXIT_RESTORE_TIMEOUT_S = 5.0
+#: debug registry value: simulate Force Sensing on a base without it
+SIMULATE_REGISTRY_VALUE = 'mozaSimulateForceSensing'
+#: the ``<effecttype>`` of the settings whose effects a base in Force Sensing plays
+FORCE_SENSING_EFFECT_TYPES = ('periodic',)
+
+
+def simulate_force_sensing_requested() -> bool:
+    """Whether the debug registry value asks for simulated Force Sensing."""
+    value = read_all_system_settings().get(SIMULATE_REGISTRY_VALUE)
+    return str(value).strip().lower() in ('1', 'true')
 
 
 def force_sensing_selected(settings: dict) -> bool:
@@ -93,11 +112,45 @@ def force_sensing_overrides(params: dict) -> dict:
     return {**params, 'trim_following': False}
 
 
+def force_sensing_hidden_settings(rows: list) -> set:
+    """The settings the spring mode 'MOZA Force Sensing' hides from the
+    settings form: those of the effects the base does not play (by their
+    ``<effecttype>``; a group is judged by what it holds, and the spring mode
+    itself stays), the settings that depend on them, and the groups left
+    with nothing to show.  Their values are kept for the other spring modes.
+    """
+    if not force_sensing_selected({row['name']: row.get('value') for row in rows}):
+        return set()
+    groups = {row['name'] for row in rows if row.get('datatype') == 'group'}
+    hidden = {row['name'] for row in rows
+              if row.get('effecttype') and row['effecttype'] not in FORCE_SENSING_EFFECT_TYPES
+              and row['name'] not in groups and row['name'] != 'spring_mode'}
+    if not hidden:
+        return hidden
+    children = defaultdict(list)
+    for row in rows:
+        children[(row.get('prereq') or '').partition('.')[0]].append(row['name'])
+    changed = True
+    while changed:
+        changed = False
+        for parent in list(hidden):
+            for child in children.get(parent, ()):
+                if child not in hidden:
+                    hidden.add(child)
+                    changed = True
+        for group in groups:
+            if group not in hidden and children.get(group) and set(children[group]) <= hidden:
+                hidden.add(group)
+                changed = True
+    return hidden
+
+
 class MozaBaseModeController:
     """Probes the MOZA base TelemFFB drives and switches its mode on request.
 
     ``sdk_factory`` builds the SDK binding (a test injects a fake); by default
-    it loads ``MOZA_SDK.dll``.
+    it loads ``MOZA_SDK.dll``.  ``simulate_force_sensing`` treats a base
+    without Force Sensing as if it had it, its mode switch simulated.
     """
 
     _instance: Optional["MozaBaseModeController"] = None
@@ -107,7 +160,7 @@ class MozaBaseModeController:
     def instance(cls) -> "MozaBaseModeController":
         with cls._instance_lock:
             if cls._instance is None:
-                cls._instance = cls()
+                cls._instance = cls(simulate_force_sensing=simulate_force_sensing_requested())
             return cls._instance
 
     @classmethod
@@ -119,8 +172,12 @@ class MozaBaseModeController:
             instance.shutdown()
 
     def __init__(self, sdk_factory: Optional[Callable[[], object]] = None,
-                 on_main_thread: Callable = schedule_on_main_thread):
+                 on_main_thread: Callable = schedule_on_main_thread,
+                 simulate_force_sensing: bool = False):
         self._sdk_factory = sdk_factory or self._load_sdk
+        self._simulate = simulate_force_sensing
+        # the simulated mode of a base without Force Sensing
+        self._simulated_mode = DINPUT
         self._on_main_thread = on_main_thread
         self._lock = threading.Condition()
         self._jobs: deque = deque()
@@ -263,17 +320,19 @@ class MozaBaseModeController:
         Force Sensing parameter."""
         with self._lock:
             product_id = self._product_id
-        supported = False
+        supported = simulated = False
         if self._open_base(product_id):
             supported = self._param_id(PARAM_FORCE_MODE) is not None
+            simulated = not supported and self._simulate
         with self._lock:
-            changed = supported != self._supported
-            self._supported = supported
+            changed = (supported or simulated) != self._supported
+            self._supported = supported or simulated
         if changed:
-            logging.info(f"MOZA base {product_id:04X}: Force Sensing "
-                         f"{'available, base mode follows the aircraft' if supported else 'not available'}")
+            state = (f'simulated ({SIMULATE_REGISTRY_VALUE}), base mode follows the aircraft' if simulated
+                     else 'available, base mode follows the aircraft' if supported else 'not available')
+            logging.info(f"MOZA base {product_id:04X}: Force Sensing {state}")
             self._on_main_thread(self._refresh_settings_form)
-        if supported:
+        if supported or simulated:
             self._apply()
 
     def _open_base(self, product_id) -> bool:
@@ -328,7 +387,7 @@ class MozaBaseModeController:
         if mode == FORCE_SENSING:
             self._set_source(FFB_SOURCE_BOTH, keep=FFB_SOURCES_WITH_SDK)
             if self._channel.open(self._sdk, self._handle):
-                self._on_main_thread(self._move_periodic_effects)
+                self._on_main_thread(self._drop_directinput_effects)
         elif switched:
             self._set_source(FFB_SOURCE_DINPUT)
             if not exiting:
@@ -342,6 +401,12 @@ class MozaBaseModeController:
         report its mode or confirm the switch."""
         name = 'Force Sensing' if mode == FORCE_SENSING else 'DirectInput'
         force_id = self._param_id(PARAM_FORCE_MODE)
+        if force_id is None:
+            switched = self._simulated_mode != mode
+            self._simulated_mode = mode
+            if switched:
+                logging.info(f"MOZA base switched to {name} (simulated)")
+            return switched
         current = self._sdk.read(self._handle, force_id)
         if current is None:
             logging.warning("MOZA base mode: the base did not report its mode; not switched")
@@ -393,10 +458,10 @@ class MozaBaseModeController:
         if device is not None:
             device.recover_effects("MOZA base mode change")
 
-    def _move_periodic_effects(self):
+    def _drop_directinput_effects(self):
         device = self._current_device()
         if device is not None:
-            device.drop_periodic_effects()
+            device.drop_effects()
 
     @staticmethod
     def _refresh_settings_form():

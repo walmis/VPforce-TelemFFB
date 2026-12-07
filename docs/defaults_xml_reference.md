@@ -80,7 +80,7 @@ and per-sim `validvalues` lists are handled.
 | `unit` | No | If present, adds a unit dropdown next to the value field. Supported unit groups: speed (`m/s`, `ft/s`, `km/h`, `kts`, `mph`) and length (`m`, `ft`, `km`, `mi`, `nm`). Switching units auto-converts the stored value. |
 | `sliderfactor` | No | Scaling factor between slider position and stored value. Required for slider-based datatypes. See [Datatypes](#datatypes). |
 | `exclusive_with` | No | Comma-separated list of `bool` setting names. If this setting is enabled (`true`), all listed settings are forced to `false`. |
-| `effecttype` | No | The FFB effect category this setting affects (e.g., `spring`, `damper`). Informational only. |
+| `effecttype` | No | The type of effect this setting drives: `spring`, `damper`, `friction`, `inertia`, `constant` or `periodic`. The joystick spring mode MOZA Force Sensing hides every setting whose type is not `periodic`, so it must match the effect the code creates. |
 
 ### Simulator Filter Elements
 

@@ -36,8 +36,8 @@ Korea's native ffbdevice-records source (spring mode TELEM /
 il2_ffb_spring) - the two never run together.
 
 Spring mode FORCE_SENSING ('MOZA Force Sensing') needs the tap the same
-way: the base provides its own feel, so the game's spring is not rendered,
-only its other effects.
+way: the base provides its own feel and plays only vibrations, so of the
+game's effects only the periodic ones are rendered.
 """
 
 import logging
@@ -335,6 +335,8 @@ class FfbTapMixIn:
                 logging.info(f"DirectInput tap: game effect type "
                              f"{effect_type} is not renderable; dropping it")
                 self._tap_unsupported_logged = True
+            return False
+        if suffix != 'periodic' and self.spring_mode_is(SpringModeEnum.FORCE_SENSING):
             return False
         return getattr(self, f'tap_effect_{suffix}')
 

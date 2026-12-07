@@ -2092,13 +2092,21 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             if effect:
                 effect.invalidate()
 
-    def drop_periodic_effects(self):
-        """Destroy every periodic effect on DirectInput; their owners re-create
-        them on their next start, through a MOZA base's SDK channel while the
-        base is in Force Sensing."""
+    def holds_effect(self, effect_type) -> bool:
+        """A MOZA base in Force Sensing plays periodic effects only, through
+        MOZA's SDK; every other effect is held until it is back in
+        DirectInput."""
+        return (effect_type not in PERIODIC_EFFECTS
+                and MozaBaseModeController.instance().effect_channel(self) is not None)
+
+    def drop_effects(self):
+        """Destroy every effect on DirectInput, which a MOZA base in Force
+        Sensing ignores.  Their owners re-create them on their next start:
+        periodics through the base's SDK channel, the rest once
+        holds_effect lets them."""
         for ref in list(self._effect_handles):
             effect = ref()
-            if effect and effect.effect_id and effect.type in PERIODIC_EFFECTS:
+            if effect and effect.effect_id:
                 try:
                     self.bridge.effect_destroy(effect.effect_id)
                 except OSError:

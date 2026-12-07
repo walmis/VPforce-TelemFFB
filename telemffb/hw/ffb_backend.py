@@ -204,6 +204,12 @@ class BaseFFBDevice(QObject):
         unsupported or the device pool is exhausted."""
         raise NotImplementedError
 
+    def holds_effect(self, effect_type) -> bool:
+        """Whether effects of ``effect_type`` are held back for now: not
+        created, so not played or listed as active, until the device takes
+        them again."""
+        return False
+
     def get_input(self):
         """Latest input snapshot: axisXY/rawAxisXY/CP_scaled_axisXY/CP_XY/
         forceXY/axisOverrideActive/isButtonPressed/getPressedButtons."""

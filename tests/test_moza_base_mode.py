@@ -107,7 +107,7 @@ class FakeDevice:
     def recover_effects(self, reason=""):
         self.recoveries += 1
 
-    def drop_periodic_effects(self):
+    def drop_effects(self):
         self.drops += 1
 
 
@@ -136,9 +136,10 @@ def stop_workers():
         _channels.pop().close()
 
 
-def make(sdk_or_factory):
+def make(sdk_or_factory, simulate=False):
     factory = sdk_or_factory if callable(sdk_or_factory) else (lambda: sdk_or_factory)
-    controller = MozaBaseModeController(sdk_factory=factory, on_main_thread=lambda f: f())
+    controller = MozaBaseModeController(sdk_factory=factory, on_main_thread=lambda f: f(),
+                                        simulate_force_sensing=simulate)
     _controllers.append(controller)
     return controller
 
@@ -356,6 +357,61 @@ def test_the_torque_is_read_only_in_force_sensing(current_device, monkeypatch):
     assert sdk.fetches == reads
 
 
+# ---- simulated Force Sensing (debug) ------------------------------------
+
+
+def simulated_ab6(current_device):
+    sdk = FakeSdk([ab6(ffb_source=1)])
+    controller = make(sdk, simulate=True)
+    device = FakeDevice(AB6)
+    opened(controller, device, current_device)
+    return sdk, controller, device
+
+
+def test_a_simulated_base_is_offered_the_setting(current_device):
+    _, controller, _ = simulated_ab6(current_device)
+    assert controller.offered()
+
+
+def test_simulated_force_sensing_follows_the_aircraft(current_device):
+    sdk, controller, device = simulated_ab6(current_device)
+    controller.request_mode(FORCE_SENSING)
+    settle(controller)
+    assert controller.effect_channel(device) is not None
+    assert sdk.writes == [(PARAM_FFB_SOURCE, 2)]
+    controller.request_mode(DINPUT)
+    settle(controller)
+    assert controller.effect_channel(device) is None
+    assert sdk.writes == [(PARAM_FFB_SOURCE, 2), (PARAM_FFB_SOURCE, 1)]
+    assert device.recoveries == 1
+
+
+def test_simulated_force_sensing_ends_at_exit(current_device):
+    sdk, controller, _ = simulated_ab6(current_device)
+    controller.request_mode(FORCE_SENSING)
+    settle(controller)
+    controller.shutdown()
+    assert sdk.bases[0][1][PARAM_FFB_SOURCE] == 1
+
+
+@pytest.mark.parametrize('stored, requested', [(1, True), ('1', True), ('true', True),
+                                               (0, False), ('0', False), (None, False)])
+def test_the_registry_value_asks_for_simulation(monkeypatch, stored, requested):
+    values = {} if stored is None else {moza_base_mode.SIMULATE_REGISTRY_VALUE: stored}
+    monkeypatch.setattr(moza_base_mode, 'read_all_system_settings', lambda: values)
+    assert moza_base_mode.simulate_force_sensing_requested() is requested
+
+
+def test_without_the_debug_option_nothing_is_simulated(current_device):
+    sdk = FakeSdk([ab6()])
+    controller = make(sdk)
+    opened(controller, FakeDevice(AB6), current_device)
+    controller.request_mode(FORCE_SENSING)
+    settle(controller)
+    assert sdk.writes == []
+    assert sdk.sent == []
+
+
 # ---- the SDK channel ----------------------------------------------------
 
 
@@ -441,12 +497,47 @@ def test_periodic_effects_go_to_an_open_channel(dinput_device, monkeypatch):
     assert isinstance(dinput_device.create_effect(EFFECT_SPRING), DInputEffectHandle)
 
 
-def test_dropping_the_vibrations_keeps_the_other_effects(dinput_device):
+def test_dropping_the_effects_destroys_them_all(dinput_device):
     vibration = dinput_device.create_effect(EFFECT_SINE)
     spring = dinput_device.create_effect(EFFECT_SPRING)
-    dinput_device.drop_periodic_effects()
+    dinput_device.drop_effects()
     assert not vibration
-    assert spring
+    assert not spring
+    assert not dinput_device.bridge.effects
+
+
+@pytest.fixture
+def force_sensing(dinput_device, monkeypatch):
+    """``dinput_device`` with its base in Force Sensing; set False to leave it."""
+    state = {'on': True}
+    channel = SimpleNamespace(create_effect=lambda effect_type: None)
+    monkeypatch.setattr(MozaBaseModeController, 'effect_channel',
+                        lambda self, device: channel if state['on'] and device is dinput_device else None)
+    return state
+
+
+@pytest.mark.parametrize('effect_type, held', [
+    (EFFECT_SPRING, True), (EFFECT_CONSTANT, True), (EFFECT_SINE, False),
+])
+def test_force_sensing_holds_all_but_periodic_effects(dinput_device, force_sensing, effect_type, held):
+    assert dinput_device.holds_effect(effect_type) is held
+
+
+def test_directinput_mode_holds_nothing(dinput_device, force_sensing):
+    force_sensing['on'] = False
+    assert not dinput_device.holds_effect(EFFECT_SPRING)
+
+
+def test_a_held_effect_waits_uncreated_until_directinput(dinput_device, force_sensing, current_device):
+    current_device(dinput_device)
+    spring = HapticEffect().spring(0.5, 0.5)
+    spring.start()
+    assert not spring.started
+    assert not dinput_device.bridge.effects
+    force_sensing['on'] = False
+    spring.start()
+    assert spring.started
+    assert len(dinput_device.bridge.effects) == 1
 
 
 # ---- SDK log ------------------------------------------------------------
@@ -594,3 +685,45 @@ def test_force_sensing_needs_the_tap_where_the_game_plays_its_own_effects(spring
 def test_a_stored_force_sensing_stays_in_the_list(spring_modes):
     assert SpringModeEnum.FORCE_SENSING in spring_modes(
         'DCS', 'DCS_IL2_JOYSTICK_SPRING_MODE', offered=False, current_value='FORCE_SENSING')
+
+
+# ---- settings form in Force Sensing -------------------------------------
+
+
+def row(name, effecttype='', prereq='', datatype='bool'):
+    return {'name': name, 'effecttype': effecttype, 'prereq': prereq, 'datatype': datatype, 'value': 'true'}
+
+
+def form(spring_mode=FORCE_SENSING):
+    return [
+        {**row('spring_mode', 'spring', datatype='enumlist'), 'value': spring_mode},
+        row('handson_force_mode', prereq='spring_mode.FORCETRIM'),
+        row('tap_effects_group', 'spring', prereq='spring_mode.DINPUT_TAP.ADVANCED.FORCE_SENSING',
+            datatype='group'),
+        row('tap_effect_constant', 'spring', prereq='tap_effects_group'),
+        row('tap_effect_constant_gain', 'spring', prereq='tap_effect_constant'),
+        row('tap_effect_periodic', 'periodic', prereq='tap_effects_group'),
+        row('tap_effect_periodic_gain', 'periodic', prereq='tap_effect_periodic'),
+        row('mechanical_group', datatype='group'),
+        row('engine_jet_rumble_enabled', 'periodic', prereq='mechanical_group'),
+        row('inertial_group', datatype='group'),
+        row('deceleration_effect_enable', 'constant', prereq='inertial_group'),
+        row('decel_scale_factor', 'constant', prereq='deceleration_effect_enable'),
+        row('system_group', datatype='group'),
+        row('keep_forces_on_pause', prereq='system_group'),
+    ]
+
+
+def test_force_sensing_hides_what_the_base_does_not_play():
+    assert moza_base_mode.force_sensing_hidden_settings(form()) == {
+        'tap_effect_constant', 'tap_effect_constant_gain',
+        'inertial_group', 'deceleration_effect_enable', 'decel_scale_factor'}
+
+
+@pytest.mark.parametrize('spring_mode', ['DINPUT_TAP', 'ADVANCED'])
+def test_another_spring_mode_hides_nothing(spring_mode):
+    assert moza_base_mode.force_sensing_hidden_settings(form(spring_mode)) == set()
+
+
+def test_a_form_without_a_spring_mode_hides_nothing():
+    assert moza_base_mode.force_sensing_hidden_settings(form()[1:]) == set()
