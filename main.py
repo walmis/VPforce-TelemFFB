@@ -41,6 +41,11 @@ Application Flow:
 import sys
 # import faulthandler
 # faulthandler.enable()
+
+# Before PyQt6 loads its older C++ runtime: MOZA_SDK.dll needs the newer one
+from telemffb.hw.msvc_runtime import prefer_system_runtime
+prefer_system_runtime()
+
 from PyQt6.QtGui import QIcon, QColor, QFont
 
 from telemffb.CmdLineArgs import CmdLineArgs
@@ -75,6 +80,7 @@ import telemffb.utils as utils
 import telemffb.xmlutils as xmlutils
 from telemffb.hw.ffb_rhino import DeviceInfo, FFBRhino, HapticEffect
 from telemffb.hw.button_devices import ButtonDeviceManager
+from telemffb.hw.moza_base_mode import MozaBaseModeController
 from telemffb.IPCNetworkThread import IPCNetworkThread
 from telemffb.ui.widgets.LogWindow import LogWindow
 from telemffb.ui.widgets.TooltipWrapFilter import TooltipWrapFilter
@@ -1761,6 +1767,7 @@ def _cleanup_on_exit(dev_serial):
 
     G.sim_listeners.stop_all()
     G.telem_manager.quit()
+    MozaBaseModeController.shutdown_instance()
 
     device_has_gains = G.device_capabilities is None or G.device_capabilities.has_gains
     if G.system_settings.enableVPConfExit and device_has_gains:

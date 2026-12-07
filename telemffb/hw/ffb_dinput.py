@@ -75,6 +75,7 @@ from telemffb.hw.ffb_rhino import (
     EFFECT_INERTIA, EFFECT_FRICTION, PERIODIC_EFFECTS, effect_names,
     FFBReport_SetCondition, FFBReport_SetEnvelope,
 )
+from telemffb.hw.moza_base_mode import MozaBaseModeController
 from telemffb.utils import clamp
 
 DIB_ABI_VERSION = 1
@@ -1624,6 +1625,15 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._timer_id = None
         if poll_interval_ms:
             self._timer_id = self.startTimer(poll_interval_ms)
+        self._note_opened()
+
+    def _note_opened(self):
+        """A MOZA base's mode is per aircraft, and a power-cycled base comes
+        back in its own: the controller probes and re-applies on every open."""
+        try:
+            MozaBaseModeController.instance().note_device_opened(self)
+        except Exception:
+            logging.exception("MOZA base mode: device open notice failed")
 
     #: what an untouched device runs: identity axes, uninverted
     _IDENTITY_MAP = (0, 1, False, False)
@@ -2177,6 +2187,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             self._native_fault = False
             logging.info("DirectInput device reconnected")
             self.deviceConnected.emit(True)
+            self._note_opened()
         except Exception as e:
             # The bridge's reason - a driver fault, a rest after one, an
             # unplugged device - is the diagnosis; it repeats every retry,
