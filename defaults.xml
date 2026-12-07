@@ -140,7 +140,7 @@
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
 		<prereq>basic_group</prereq>
-		<info>Spring Mode</info>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off.</info>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
 		<joystick>true</joystick>
@@ -416,6 +416,7 @@
 		<datatype>enumlist</datatype>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<DCS>true</DCS>
 		<BMS>true</BMS>
 		<joystick>true</joystick>
@@ -456,6 +457,7 @@
 		<order>700.0</order>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<IL2>true</IL2>
 		<joystick>true</joystick>
 		<validvalues>IL2_JOYSTICK_SPRING_MODE</validvalues>
@@ -468,6 +470,7 @@
 		<order>700.0</order>
 		<name>spring_mode</name>
 		<displayname>Joystick Spring Mode</displayname>
+		<info>MOZA Force Sensing (a MOZA base with Force Sensing, such as the AB9): the base provides its own force-sensing feel, and Trim Following is off. The game's effects play through the DirectInput Tap, which this mode needs, as Game Managed (DirectInput Tap) does.</info>
 		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<validvalues>IL2K_JOYSTICK_SPRING_MODE</validvalues>
@@ -891,7 +894,7 @@
 		<parentgroup>basic</parentgroup>
 		<order>850.3</order>
 		<displayname>Tap: Additional Game Effects</displayname>
-		<prereq>spring_mode.DINPUT_TAP.ADVANCED</prereq>
+		<prereq>spring_mode.DINPUT_TAP.ADVANCED.FORCE_SENSING</prereq>
 		<info>The DirectInput tap mirrors everything the game plays, not just the spring.  Each type of additional game effect can be rendered or dropped independently, with its own gain.  The axis corrections above apply to these effects as well.</info>
 		<DCS>true</DCS>
 		<BMS>true</BMS>

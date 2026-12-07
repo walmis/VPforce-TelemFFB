@@ -37,6 +37,8 @@ from telemffb.utils import dbprint
 import telemffb.xmlutils as xmlutils
 from telemffb import match_history
 from telemffb.hw.ffb_rhino import HapticEffect
+from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MozaBaseModeController,
+                                        force_sensing_overrides, force_sensing_selected)
 from telemffb.sim import aircrafts_dcs, aircrafts_il2, aircrafts_msfs_xp
 from telemffb.sim.BaseTelemetryData import BaseTelemetryData
 from telemffb.telem.SimConnectManager import SimConnectManager, RUNTIME_SOURCE_OVERRIDE
@@ -152,7 +154,7 @@ def resolve_aircraft_config(the_sim, aircraft_name, input_modeltype='', device_t
             logging.debug(f"Got from Settings Manager: {k} : {vu}")
         else:
             logging.debug(f"Ignoring blank setting from Settings Manager: {k} : {vu}")
-    params = utils.sanitize_dict(params)
+    params = force_sensing_overrides(utils.sanitize_dict(params))
     return params, cls_name, pattern, active_profile
 
 
@@ -828,6 +830,7 @@ class TelemManager(QObject, threading.Thread):
         Aircraft_Class = self._resolve_aircraft_class(aircraft_info, cls_name, params)
 
         self._handle_device_selection(aircraft_name, params)
+        self._handle_base_mode(params)
         vpconf_pushed = self._handle_vpconf_setup(params)
         self._handle_command_runner(params)
         self._handle_configurator_overrides(params, vpconf_pushed=vpconf_pushed)
@@ -973,6 +976,20 @@ class TelemManager(QObject, threading.Thread):
             upload_vpconf_profile(global_path, HapticEffect.device.serial)
             return True
         return False
+
+    @staticmethod
+    def _handle_base_mode(params):
+        """Put a MOZA base with Force Sensing in the mode the aircraft's spring
+        mode asks for: Force Sensing for 'MOZA Force Sensing', DirectInput for
+        any other."""
+        if 'spring_mode' not in params:
+            return
+        selected = force_sensing_selected(params)
+        controller = MozaBaseModeController.instance()
+        controller.request_mode(FORCE_SENSING if selected else DINPUT)
+        if selected and not controller.offered():
+            logging.warning("Spring mode is 'MOZA Force Sensing', but the device in use is not a "
+                            "MOZA base with Force Sensing: TelemFFB renders no spring for it")
 
     def _handle_command_runner(self, params):
         """Handle command runner execution for the aircraft."""
@@ -1151,6 +1168,7 @@ class TelemManager(QObject, threading.Thread):
             # the swap must not wait for the next aircraft change
             if 'joystick_device' in updated_params:
                 self._handle_device_selection(aircraft_name, params)
+            self._handle_base_mode(updated_params)
 
             vpconf_pushed = self._handle_vpconf_setup(params)
             self._handle_command_runner(params)

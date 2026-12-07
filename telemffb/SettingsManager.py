@@ -8,6 +8,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 import telemffb.globals as G
 from . import xmlutils
+from telemffb.hw.moza_base_mode import MozaBaseModeController
 
 class SpringModeEnum(Enum):
     NONE = auto()
@@ -24,6 +25,7 @@ class SpringModeEnum(Enum):
     CUSTOM = auto()
     FORCETRIM = auto()
     DINPUT_TAP = auto()
+    FORCE_SENSING = auto()
 
 class GEffectModeEnum(Enum):
     DISABLED = auto()
@@ -97,22 +99,30 @@ class SettingsManager(QObject):
         """The enum label dict for a ``validvalues`` collection name, with
         options that do not apply right now removed.
 
-        Today that is one rule: 'Game Managed (DirectInput Tap)' is only
-        offered for a sim whose DirectInput Tap toggle is on in System
-        Settings (see TAP_SIM_KEYS) - the mode cannot work without the
-        tap wrapper, so listing it everywhere just invites a dead pick.
-        A row whose CURRENT value is DINPUT_TAP keeps the entry, however
+        'Game Managed (DirectInput Tap)' is only offered for a sim whose
+        DirectInput Tap toggle is on in System Settings (see
+        TAP_SIM_KEYS) - the mode cannot work without the tap wrapper, so
+        listing it everywhere just invites a dead pick.  'MOZA Force
+        Sensing' is only offered while the device is a MOZA base with
+        Force Sensing, and in a sim with the tap mode only when the tap
+        is offered too: it renders the game's effects through the tap.
+        A row whose CURRENT value is one of them keeps the entry, however
         it got there: an existing selection must display and be
         deselectable normally, never fall into the invalid-value branch.
         """
         label_dict = getattr(self, name, None)
         if not isinstance(label_dict, dict):
             return label_dict
-        if (SpringModeEnum.DINPUT_TAP in label_dict
-                and current_value != SpringModeEnum.DINPUT_TAP.name
-                and not self.tap_mode_offered()):
-            label_dict = {k: v for k, v in label_dict.items()
-                          if k is not SpringModeEnum.DINPUT_TAP}
+        dropped = set()
+        tap_dropped = SpringModeEnum.DINPUT_TAP in label_dict and not self.tap_mode_offered()
+        if tap_dropped:
+            dropped.add(SpringModeEnum.DINPUT_TAP)
+        if SpringModeEnum.FORCE_SENSING in label_dict:
+            if tap_dropped or not MozaBaseModeController.instance().offered():
+                dropped.add(SpringModeEnum.FORCE_SENSING)
+        dropped = {mode for mode in dropped if mode.name != current_value}
+        if dropped:
+            label_dict = {k: v for k, v in label_dict.items() if k not in dropped}
         return label_dict
 
     def tap_mode_offered(self):
@@ -244,7 +254,8 @@ class SettingsManager(QObject):
         SpringModeEnum.BASIC: "Basic Dynamic",
         SpringModeEnum.CENTER: "Basic Dynamic with Spring Centering",
         SpringModeEnum.FBW: "FlyByWire (FBW)",
-        SpringModeEnum.ADVANCED: "Advanced Dynamic"
+        SpringModeEnum.ADVANCED: "Advanced Dynamic",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_PEDAL_SPRING_MODE = {
@@ -259,7 +270,8 @@ class SettingsManager(QObject):
         SpringModeEnum.CENTER: "Basic Dynamic with Spring Centering",
         SpringModeEnum.CNTR_FT: "Basic Dynamic with Spring Centering + Force Trim",
         SpringModeEnum.FBW: "FlyByWire (FBW)",
-        SpringModeEnum.ADVANCED: "Advanced Dynamic"
+        SpringModeEnum.ADVANCED: "Advanced Dynamic",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_HELI_PEDAL_SPRING_MODE = {
@@ -270,6 +282,7 @@ class SettingsManager(QObject):
     MSFS_XP_HELI_JOYSTICK_SPRING_MODE = {
         SpringModeEnum.NOSPRING: "No Spring",
         SpringModeEnum.FORCETRIM: "Hardware Force Trim",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_HELI_COLLECTIVE_SPRING_MODE = {
@@ -279,6 +292,7 @@ class SettingsManager(QObject):
 
     MSFS_XP_FT_ONLY_JOYSTICK_SPRING_MODE = {
         SpringModeEnum.FORCETRIM: "Force Trim",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_FT_ONLY_COLLECTIVE_SPRING_MODE = {
@@ -304,7 +318,8 @@ class SettingsManager(QObject):
         SpringModeEnum.NONE: "None (Game Managed)",
         SpringModeEnum.DINPUT_TAP: "Game Managed (DirectInput Tap)",
         SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim",
-        SpringModeEnum.ADVANCED: "Advanced Dynamic"
+        SpringModeEnum.ADVANCED: "Advanced Dynamic",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     IL2K_PEDAL_SPRING_MODE = {
@@ -322,7 +337,8 @@ class SettingsManager(QObject):
         SpringModeEnum.TELEM: "FFB Telemetry (Game Managed)",
         SpringModeEnum.DINPUT_TAP: "Game Managed (DirectInput Tap)",
         SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim",
-        SpringModeEnum.ADVANCED: "Advanced Dynamic"
+        SpringModeEnum.ADVANCED: "Advanced Dynamic",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     DCS_IL2_PEDAL_SPRING_MODE = {
@@ -337,13 +353,15 @@ class SettingsManager(QObject):
         SpringModeEnum.NONE: "None (Game Managed)",
         SpringModeEnum.DINPUT_TAP: "Game Managed (DirectInput Tap)",
         SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim",
-        SpringModeEnum.ADVANCED: "Advanced Dynamic"
+        SpringModeEnum.ADVANCED: "Advanced Dynamic",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     DCS_HELI_JOYSTICK_SPRING_MODE = {
         SpringModeEnum.NONE: "None (Game Managed)",
         SpringModeEnum.DINPUT_TAP: "Game Managed (DirectInput Tap)",
-        SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim"
+        SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim",
+        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     DCS_HELI_PEDAL_SPRING_MODE = {
