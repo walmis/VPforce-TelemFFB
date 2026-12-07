@@ -1,33 +1,46 @@
-"""The per-aircraft base mode of a MOZA flight base with Force Sensing.
+"""The per-aircraft base mode of a MOZA flight base with Force Sensing, and
+the vibrations it plays through MOZA's SDK in Force Sensing.
 
-Runs against a fake SDK that models a base's parameters, so the rules are
-checked without MOZA's DLL or hardware.
+Runs against a fake SDK that models a base's parameters and records its
+commands, so the rules are checked without MOZA's DLL or hardware.
 """
 import ctypes
 import logging
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from telemffb.hw import moza_base_mode, moza_sdk
-from telemffb.hw.ffb_rhino import HapticEffect
+from telemffb.hw import moza_base_mode, moza_effect_channel, moza_sdk
+from telemffb.hw.ffb_dinput import DInputEffectHandle, DInputFFBDevice
+from telemffb.hw.ffb_rhino import EFFECT_CONSTANT, EFFECT_SINE, EFFECT_SPRING, HapticEffect
 from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MOZA_VENDOR_ID,
                                         PARAM_FFB_SOURCE, PARAM_FORCE_MODE,
                                         MozaBaseModeController)
+from telemffb.hw.moza_effect_channel import COMMANDS, PARAM_TORQUE, MozaEffectChannel
 from telemffb.hw.moza_sdk import VT_UINT
 from telemffb.SettingsManager import SpringModeEnum
+from tests.test_ffb_dinput import FakeDIBridge
 from tests.test_tap_mode_visibility import make_mgr
 
 AB9 = 0x1000
 AB6 = 0x1002
 
-class FakeSdk:
-    """A DeviceService with flight bases; each base has the parameters given."""
+NEW, PERIODIC, OPERATION, CONTROL = (COMMANDS[k][0] for k in ('new', 'periodic', 'operation', 'control'))
+RESET, START_CALC = [2], [1]
 
-    def __init__(self, bases):
+
+class FakeSdk:
+    """A DeviceService with flight bases; each base has the parameters given.
+    Command ids are the command names."""
+
+    def __init__(self, bases, commands=True):
         # bases: list of (product_id, {parameter name: value})
         self.bases = bases
+        self.commands = dict(COMMANDS.values()) if commands else {}
         self.writes = []
+        self.sent = []          # (command name, [argument values])
+        self.fetches = 0
         self.ignore_writes = False
 
     def flight_bases(self):
@@ -54,24 +67,48 @@ class FakeSdk:
             self._params(handle)[parameter_id] = value
         return 0
 
+    def command_info(self, handle, name):
+        return (name, self.commands[name]) if name in self.commands else None
+
+    def send_sync(self, handle, command_id, args, timeout_ms=300):
+        values = [v for _, v in args]
+        self.sent.append((command_id, values))
+        return 0, (values[1] if command_id == NEW else None)
+
+    def send(self, handle, command_id, args):
+        self.sent.append((command_id, [v for _, v in args]))
+        return 0
+
+    def fetch(self, handle, parameter_id):
+        self.fetches += 1
+        return 0
+
     def shutdown(self):
         pass
 
+    def of(self, command):
+        return [values for name, values in self.sent if name == command]
+
+
 def ab9(force_mode=0, ffb_source=1):
-    return (AB9, {PARAM_FORCE_MODE: force_mode, PARAM_FFB_SOURCE: ffb_source})
+    return (AB9, {PARAM_FORCE_MODE: force_mode, PARAM_FFB_SOURCE: ffb_source, PARAM_TORQUE: 0})
 
 
 def ab6(ffb_source=1):
-    return (AB6, {PARAM_FFB_SOURCE: ffb_source})
+    return (AB6, {PARAM_FFB_SOURCE: ffb_source, PARAM_TORQUE: 0})
 
 
 class FakeDevice:
     def __init__(self, product_id, vendor_id=MOZA_VENDOR_ID):
         self.info = SimpleNamespace(vendor_id=vendor_id, product_id=product_id)
         self.recoveries = 0
+        self.drops = 0
 
     def recover_effects(self, reason=""):
         self.recoveries += 1
+
+    def drop_periodic_effects(self):
+        self.drops += 1
 
 
 @pytest.fixture
@@ -87,6 +124,7 @@ def no_settings_form(monkeypatch):
 
 
 _controllers = []
+_channels = []
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +132,8 @@ def stop_workers():
     yield
     while _controllers:
         _controllers.pop().shutdown()
+    while _channels:
+        _channels.pop().close()
 
 
 def make(sdk_or_factory):
@@ -120,6 +160,15 @@ def in_mode(sdk, mode, current_device):
     controller.request_mode(mode)
     settle(controller)
     return controller, device
+
+
+def wait_for(condition, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.005)
+    return True
 
 
 # ---- base mode ----------------------------------------------------------
@@ -152,11 +201,17 @@ def test_the_setting_leaves_with_the_device(current_device):
     assert not controller.offered()
 
 
-def test_switching_to_force_sensing(current_device):
+def test_switching_to_force_sensing_lets_the_base_take_sdk_effects(current_device):
     sdk = FakeSdk([ab9(force_mode=0, ffb_source=1)])
     _, device = in_mode(sdk, FORCE_SENSING, current_device)
-    assert sdk.writes == [(PARAM_FORCE_MODE, 1)]
+    assert sdk.writes == [(PARAM_FORCE_MODE, 1), (PARAM_FFB_SOURCE, 2)]
     assert device.recoveries == 0
+
+
+def test_a_source_that_takes_sdk_effects_is_kept(current_device):
+    sdk = FakeSdk([ab9(force_mode=0, ffb_source=0)])
+    in_mode(sdk, FORCE_SENSING, current_device)
+    assert sdk.writes == [(PARAM_FORCE_MODE, 1)]
 
 
 def test_switching_back_restores_directinput_and_the_effects(current_device):
@@ -170,6 +225,7 @@ def test_a_base_already_in_directinput_is_left_alone(current_device):
     sdk = FakeSdk([ab9(force_mode=0, ffb_source=0)])
     _, device = in_mode(sdk, DINPUT, current_device)
     assert sdk.writes == []
+    assert sdk.sent == []
     assert device.recoveries == 0
 
 
@@ -187,6 +243,7 @@ def test_a_reopened_base_gets_its_mode_again(current_device):
     sdk.bases[0][1][PARAM_FORCE_MODE] = 0          # power-cycled into its own mode
     opened(controller, device, current_device)
     assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    assert controller.effect_channel(device) is not None
 
 
 def test_an_unconfirmed_switch_is_tried_again(current_device, monkeypatch):
@@ -243,6 +300,153 @@ def test_exit_leaves_a_directinput_base_alone(current_device):
     controller, _ = in_mode(sdk, DINPUT, current_device)
     controller.shutdown()
     assert sdk.writes == []
+
+
+# ---- vibrations in Force Sensing ----------------------------------------
+
+
+def test_force_sensing_moves_the_vibrations_to_the_sdk(current_device):
+    sdk = FakeSdk([ab9()])
+    controller, device = in_mode(sdk, FORCE_SENSING, current_device)
+    assert controller.effect_channel(device) is not None
+    assert sdk.of(CONTROL) == [RESET, START_CALC]
+    assert device.drops == 1
+
+
+def test_directinput_mode_keeps_the_vibrations_on_directinput(current_device):
+    sdk = FakeSdk([ab9()])
+    controller, device = in_mode(sdk, DINPUT, current_device)
+    assert controller.effect_channel(device) is None
+
+
+def test_another_device_gets_no_channel(current_device):
+    controller, _ = in_mode(FakeSdk([ab9()]), FORCE_SENSING, current_device)
+    assert controller.effect_channel(FakeDevice(AB9)) is None
+
+
+def test_back_to_directinput_returns_the_vibrations(current_device):
+    sdk = FakeSdk([ab9()])
+    controller, device = in_mode(sdk, FORCE_SENSING, current_device)
+    vibration = controller.effect_channel(device).create_effect(EFFECT_SINE)
+    controller.request_mode(DINPUT)
+    settle(controller)
+    assert controller.effect_channel(device) is None
+    assert not vibration
+    assert sdk.of(CONTROL)[-1] == RESET
+    assert device.recoveries == 1
+
+
+def test_a_base_without_the_effect_commands_still_switches(current_device):
+    sdk = FakeSdk([ab9()], commands=False)
+    controller, device = in_mode(sdk, FORCE_SENSING, current_device)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    assert controller.effect_channel(device) is None
+    assert device.drops == 0
+
+
+def test_the_torque_is_read_only_in_force_sensing(current_device, monkeypatch):
+    monkeypatch.setattr(moza_effect_channel, 'TORQUE_READ_INTERVAL_S', 0.005)
+    sdk = FakeSdk([ab9()])
+    controller, _ = in_mode(sdk, FORCE_SENSING, current_device)
+    assert wait_for(lambda: sdk.fetches >= 3)
+    controller.request_mode(DINPUT)
+    settle(controller)
+    reads = sdk.fetches
+    time.sleep(0.05)
+    assert sdk.fetches == reads
+
+
+# ---- the SDK channel ----------------------------------------------------
+
+
+def open_channel(sdk=None):
+    sdk = sdk or FakeSdk([ab9()])
+    channel = MozaEffectChannel()
+    _channels.append(channel)
+    assert channel.open(sdk, 1)
+    return channel, sdk
+
+
+def test_a_vibration_is_sent_in_sdk_units():
+    channel, sdk = open_channel()
+    effect = channel.create_effect(EFFECT_SINE)
+    effect.setPeriodic(20, 0.5, 90)
+    index = effect.effect_id
+    assert sdk.of(PERIODIC) == [[index, 16384, 0, 0, 50, 0xFFFF, 4, 27000, 0]]
+
+
+def test_a_timed_vibration_keeps_its_duration():
+    channel, sdk = open_channel()
+    effect = channel.create_effect(EFFECT_SINE)
+    effect.setPeriodic(10, 1.0, 0, duration=40)
+    assert sdk.of(PERIODIC)[-1][1:6] == [32767, 0, 0, 100, 40]
+
+
+def test_an_unchanged_vibration_is_not_sent_again():
+    channel, sdk = open_channel()
+    effect = channel.create_effect(EFFECT_SINE)
+    effect.setPeriodic(20, 0.5, 0)
+    effect.setPeriodic(20, 0.5, 0)
+    effect.setPeriodic(20, 0.25, 0)
+    assert len(sdk.of(PERIODIC)) == 2
+
+
+def test_a_vibration_starts_and_stops():
+    channel, sdk = open_channel()
+    effect = channel.create_effect(EFFECT_SINE)
+    effect.start()
+    assert effect.started
+    effect.stop()
+    assert not effect.started
+    assert sdk.of(OPERATION) == [[effect.effect_id, 1], [effect.effect_id, 0]]
+
+
+def test_a_freed_index_is_reused():
+    channel, _ = open_channel()
+    first = channel.create_effect(EFFECT_SINE)
+    second = channel.create_effect(EFFECT_SINE)
+    index = first.effect_id
+    first.destroy()
+    third = channel.create_effect(EFFECT_SINE)
+    assert third.effect_id == index
+    assert second.effect_id != index
+
+
+def test_a_closed_channel_sends_nothing():
+    channel, sdk = open_channel()
+    effect = channel.create_effect(EFFECT_SINE)
+    channel.close()
+    sent = len(sdk.sent)
+    effect.setPeriodic(20, 0.5, 0)
+    effect.start()
+    assert len(sdk.sent) == sent
+    assert channel.create_effect(EFFECT_SINE) is None
+
+
+# ---- DirectInput device -------------------------------------------------
+
+
+@pytest.fixture
+def dinput_device():
+    return DInputFFBDevice("{FAKE-GUID}", bridge=FakeDIBridge(), poll_interval_ms=0)
+
+
+def test_periodic_effects_go_to_an_open_channel(dinput_device, monkeypatch):
+    vibration = object()
+    channel = SimpleNamespace(create_effect=lambda effect_type: vibration)
+    monkeypatch.setattr(MozaBaseModeController, 'effect_channel',
+                        lambda self, device: channel if device is dinput_device else None)
+    assert dinput_device.create_effect(EFFECT_SINE) is vibration
+    assert isinstance(dinput_device.create_effect(EFFECT_CONSTANT), DInputEffectHandle)
+    assert isinstance(dinput_device.create_effect(EFFECT_SPRING), DInputEffectHandle)
+
+
+def test_dropping_the_vibrations_keeps_the_other_effects(dinput_device):
+    vibration = dinput_device.create_effect(EFFECT_SINE)
+    spring = dinput_device.create_effect(EFFECT_SPRING)
+    dinput_device.drop_periodic_effects()
+    assert not vibration
+    assert spring
 
 
 # ---- SDK log ------------------------------------------------------------

@@ -16,16 +16,18 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""ctypes binding to MOZA's Flight SDK (``MOZA_SDK.dll``), parameters only.
+"""ctypes binding to MOZA's Flight SDK (``MOZA_SDK.dll``).
 
 The SDK reaches a MOZA base through MOZA's DeviceService, not through
-DirectInput, so it works while DirectLink holds the base.  Only what the
-base-mode switch needs is bound: listing the flight bases, opening one, and
-reading and writing its parameters by name.
+DirectInput, so it works while DirectLink holds the base.  Only what TelemFFB
+needs is bound: listing the flight bases, opening one, reading and writing its
+parameters by name, and sending its commands (the FFB effect commands among
+them).
 
 The DLL needs a newer C++ runtime than the one PyQt6 bundles; see
-:mod:`telemffb.hw.msvc_runtime`.  Every call here blocks on the
-DeviceService, so callers keep them off the main and telemetry threads.
+:mod:`telemffb.hw.msvc_runtime`.  The calls named ``*_sync`` and :meth:`read`
+and :meth:`write` wait for the base, so callers keep them off the main
+thread; :meth:`send` and :meth:`fetch` return at once.
 """
 
 import ctypes
@@ -41,6 +43,7 @@ DLL_NAME = "MOZA_SDK.dll"
 
 ERR_OK = 0
 ERR_ALREADY_INITIALIZED = 5
+ERR_PENDING = 16
 
 DEVICE_CATEGORY_AS = 2          # MOZA_DC_AS: flight products
 DEVICE_TYPE_FLIGHTBASE = 1      # MOZA_DT_AS_FLIGHTBASE
@@ -48,6 +51,7 @@ DEVICE_STATE_NORMAL = 1         # MOZA_DS_NORMAL
 
 VT_INT = 2
 VT_UINT = 3
+VT_LIST = 8
 
 
 class _DeviceInfo(Structure):
@@ -74,6 +78,13 @@ class _Value(Structure):
     """MOZA_VALUE (moza.h, pack 1)."""
     _pack_ = 1
     _fields_ = [('type', c_int), ('data', _ValueData)]
+
+
+class _CommandInfo(Structure):
+    """MOZA_COMMAND_INFO (moza.h, pack 1)."""
+    _pack_ = 1
+    _fields_ = [('id', c_int32), ('name', c_char * 64), ('requestArgumentsCount', c_uint8),
+                ('responseArgumentsCount', c_uint8), ('reserved', c_void_p)]
 
 
 class _LogContext(Structure):
@@ -138,7 +149,8 @@ def dll_path() -> Optional[str]:
 class MozaSdk:
     """One loaded and initialized ``MOZA_SDK.dll``.
 
-    Not thread-safe by itself: a single worker thread owns it.
+    Calls may come from several threads, as MOZA Cockpit's do.  Whoever closes
+    a base's handle makes sure no other thread is still using it.
     """
 
     def __init__(self, path: str):
@@ -155,6 +167,16 @@ class MozaSdk:
         d.Moza_DeviceParameterFetchSync.argtypes = [c_void_p, c_int32, c_int32, POINTER(_Value)]
         d.Moza_DeviceParameterSetValueSync.argtypes = [c_void_p, c_int32, POINTER(_Value),
                                                        c_int32, POINTER(_Value)]
+        d.Moza_DeviceParameterFetch.argtypes = [c_void_p, c_int32]
+        d.Moza_DeviceParameterFetch.restype = c_int
+        d.Moza_ValueCreate.argtypes = [c_int, POINTER(_Value), c_uint32]
+        d.Moza_ValueCreate.restype = c_uint8
+        d.Moza_ValueDestroy.argtypes = [POINTER(_Value)]
+        d.Moza_ValueDestroy.restype = None
+        d.Moza_DeviceCommandGetInfoByName.argtypes = [c_void_p, c_char_p, POINTER(_CommandInfo)]
+        d.Moza_DeviceCommandSend.argtypes = [c_void_p, c_int32, POINTER(_Value)]
+        d.Moza_DeviceCommandSendSync.argtypes = [c_void_p, c_int32, POINTER(_Value), c_int32,
+                                                 POINTER(_Value)]
         # referenced for the life of the DLL: the SDK calls it from its own threads
         self._log_callback = _LOG_CALLBACK(_forward_log)
         d.Moza_SetLogCallback(self._log_callback, None)
@@ -220,6 +242,67 @@ class MozaSdk:
             v.data.uintValue = value
         return self._dll.Moza_DeviceParameterSetValueSync(handle, parameter_id, byref(v),
                                                           timeout_ms, None)
+
+    def fetch(self, handle: int, parameter_id: int) -> int:
+        """Ask the base for a parameter without waiting for the answer; the SDK's result code."""
+        return self._dll.Moza_DeviceParameterFetch(handle, parameter_id)
+
+    def command_info(self, handle: int, name: str) -> Optional[Tuple[int, int]]:
+        """``(command id, request argument count)``, None when the base has no such command."""
+        info = _CommandInfo()
+        if self._dll.Moza_DeviceCommandGetInfoByName(handle, name.encode(), byref(info)) != ERR_OK:
+            return None
+        return info.id, info.requestArgumentsCount
+
+    def send(self, handle: int, command_id: int, args: List[Tuple[int, int]]) -> int:
+        """Send a command without waiting for the reply; the SDK's result code.
+
+        ``args`` is the request as one flat list of ``(VT_INT or VT_UINT, value)``:
+        the SDK flattens a request's nested structs.
+        """
+        value = self._pack(args)
+        try:
+            return self._dll.Moza_DeviceCommandSend(handle, command_id, byref(value))
+        finally:
+            self._dll.Moza_ValueDestroy(byref(value))
+
+    def send_sync(self, handle: int, command_id: int, args: List[Tuple[int, int]],
+                  timeout_ms: int = 300) -> Tuple[int, Optional[int]]:
+        """Send a command and wait for the reply: ``(result code, the reply's first
+        number)``, the number None when there is none."""
+        value = self._pack(args)
+        reply = _Value()
+        try:
+            rc = self._dll.Moza_DeviceCommandSendSync(handle, command_id, byref(value), timeout_ms,
+                                                      byref(reply))
+            return rc, (self._first_number(reply) if rc == ERR_OK else None)
+        finally:
+            self._dll.Moza_ValueDestroy(byref(value))
+            self._dll.Moza_ValueDestroy(byref(reply))
+
+    def _pack(self, args) -> _Value:
+        value = _Value()
+        if not self._dll.Moza_ValueCreate(VT_LIST, byref(value), len(args)):
+            raise OSError("Moza_ValueCreate failed")
+        items = ctypes.cast(value.data.buffer.data, POINTER(_Value))
+        for i, (value_type, number) in enumerate(args):
+            item = items[i]
+            item.type = value_type
+            if value_type == VT_INT:
+                item.data.intValue = number
+            else:
+                item.data.uintValue = number
+        return value
+
+    @staticmethod
+    def _first_number(value: _Value) -> Optional[int]:
+        while value.type == VT_LIST and value.data.buffer.size:
+            value = _Value.from_address(value.data.buffer.data)
+        if value.type == VT_INT:
+            return int(value.data.intValue)
+        if value.type == VT_UINT:
+            return int(value.data.uintValue)
+        return None
 
     def shutdown(self):
         self._dll.Moza_Shutdown()

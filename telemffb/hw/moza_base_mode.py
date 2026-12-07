@@ -24,13 +24,16 @@ mode is a parameter of the base (``Main_SteerForceMode``), reached through
 MOZA's SDK; a base without that parameter has no Force Sensing mode and is
 never offered the spring mode.
 
-A switch to DirectInput also sets the base's FFB source (``Main_CtrlModeSet``)
+The base's FFB source (``Main_CtrlModeSet``) changes only with the mode.  In
+Force Sensing the base ignores DirectInput effects, so the source becomes
+DirectInput and SDK, and TelemFFB's periodic effects (its vibrations, the
+game's tapped ones included) play through the SDK
+(:class:`MozaEffectChannel`).  A switch back to DirectInput sets the source
 to DirectInput, as MOZA Cockpit's DirectInput mode does, and re-creates
-TelemFFB's effects, since a switch drops every effect on the base.  In Force
-Sensing the base ignores DirectInput effects, so TelemFFB's effects are not
-felt there.  At exit a base in Force Sensing goes back to DirectInput.
+TelemFFB's effects, since a switch drops every effect on the base.  At exit
+a base in Force Sensing goes back to DirectInput.
 
-All SDK work runs on one worker thread: every call waits on MOZA's
+All SDK parameter work runs on one worker thread: every call waits on MOZA's
 DeviceService.
 """
 
@@ -43,6 +46,7 @@ from typing import Callable, Optional
 import telemffb.globals as G
 from telemffb.hw import moza_sdk
 from telemffb.hw.ffb_rhino import HapticEffect
+from telemffb.hw.moza_effect_channel import MozaEffectChannel
 from telemffb.utils.misc import schedule_on_main_thread
 
 MOZA_VENDOR_ID = 0x346E
@@ -55,7 +59,10 @@ PARAM_FORCE_MODE = 'Main_SteerForceMode'    # 0 Force Feedback, 1 Force Sensing
 PARAM_FFB_SOURCE = 'Main_CtrlModeSet'       # 0 Telemetry, 1 DirectInput, 2 both
 FORCE_MODE_VALUE = {DINPUT: 0, FORCE_SENSING: 1}
 FFB_SOURCE_DINPUT = 1
-FFB_SOURCE_NAMES = {FFB_SOURCE_DINPUT: 'DirectInput'}
+FFB_SOURCE_BOTH = 2
+#: the sources that play SDK effects: Telemetry and both
+FFB_SOURCES_WITH_SDK = (0, FFB_SOURCE_BOTH)
+FFB_SOURCE_NAMES = {FFB_SOURCE_DINPUT: 'DirectInput', FFB_SOURCE_BOTH: 'DirectInput and SDK'}
 
 #: how often a written mode is read back before the switch counts as failed
 CONFIRM_READS = 10
@@ -134,6 +141,7 @@ class MozaBaseModeController:
         self._sdk_failed = False
         self._handle = None
         self._param_ids: dict = {}
+        self._channel = MozaEffectChannel()
 
     # ---- called from the device and the settings ----------------------------
 
@@ -174,6 +182,14 @@ class MozaBaseModeController:
         if moza_seen:
             self._submit(self._apply)
 
+    def effect_channel(self, device) -> Optional[MozaEffectChannel]:
+        """Where ``device``'s periodic effects play: the SDK channel while its
+        base is in Force Sensing, else None (DirectInput)."""
+        ref = self._device_ref
+        if self._channel.is_open and ref is not None and ref() is device:
+            return self._channel
+        return None
+
     def wait_idle(self, timeout: float) -> bool:
         """Wait until every submitted job has run; False on timeout."""
         with self._lock:
@@ -197,6 +213,7 @@ class MozaBaseModeController:
             worker.join(timeout=3.0)
         if self._sdk is not None:
             try:
+                self._channel.close()
                 if self._handle is not None:
                     self._sdk.close(self._handle)
                 self._sdk.shutdown()
@@ -261,6 +278,7 @@ class MozaBaseModeController:
 
     def _open_base(self, product_id) -> bool:
         if self._handle is not None:
+            self._channel.close()
             self._sdk.close(self._handle)
             self._handle = None
             self._param_ids = {}
@@ -302,10 +320,16 @@ class MozaBaseModeController:
             if not ready or mode is None or mode == self._confirmed:
                 return
             exiting = self._exiting
+        if mode == DINPUT:
+            self._channel.close()
         switched = self._switch_mode(mode)
         if switched is None:
             return
-        if mode == DINPUT and switched:
+        if mode == FORCE_SENSING:
+            self._set_source(FFB_SOURCE_BOTH, keep=FFB_SOURCES_WITH_SDK)
+            if self._channel.open(self._sdk, self._handle):
+                self._on_main_thread(self._move_periodic_effects)
+        elif switched:
             self._set_source(FFB_SOURCE_DINPUT)
             if not exiting:
                 # the switch dropped every effect on the base
@@ -344,13 +368,13 @@ class MozaBaseModeController:
                 self._lock.wait(CONFIRM_INTERVAL_S)
         return False
 
-    def _set_source(self, target):
-        """Set the FFB source to ``target``."""
+    def _set_source(self, target, keep=()):
+        """Set the FFB source to ``target`` unless it is one of ``keep``."""
         source_id = self._param_id(PARAM_FFB_SOURCE)
         if source_id is None:
             return
         current = self._sdk.read(self._handle, source_id)
-        if current is None or current[1] == target:
+        if current is None or current[1] == target or current[1] in keep:
             return
         self._sdk.write(self._handle, source_id, current[0], target)
         if self._confirm(source_id, target):
@@ -368,6 +392,11 @@ class MozaBaseModeController:
         device = self._current_device()
         if device is not None:
             device.recover_effects("MOZA base mode change")
+
+    def _move_periodic_effects(self):
+        device = self._current_device()
+        if device is not None:
+            device.drop_periodic_effects()
 
     @staticmethod
     def _refresh_settings_form():
