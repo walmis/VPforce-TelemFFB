@@ -134,7 +134,7 @@ TELEMETRY_UNITS: Dict[str, Optional[str]] = {
     "VlctVectors": "m/s", "VelAcf": "m/s", "VelWorld": "m/s", "Wind": "m/s",
     "AmbWind": "m/s", "RelWind": "m/s",
     # gear / surfaces / mechanisms
-    "WeightOnWheels": None, "BumpIntensity": None, "gear_value": PCT_OVER_100,
+    "WeightOnWheels": None, "WheelsByName": None, "BumpIntensity": None, "gear_value": PCT_OVER_100,
     "GearPos": PCT_OVER_100, "RetractableGear": None, "Gear": PCT_OVER_100, "Flaps": PCT_OVER_100,
     "Spoilers": PCT_OVER_100, "speedbrakes_value": PCT_OVER_100, "Speedbrakes": PCT_OVER_100,
     "SpeedbrakePos": PCT_OVER_100, "canopy_value": PCT_OVER_100, "Canopy": PCT_OVER_100,
