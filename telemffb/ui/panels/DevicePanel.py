@@ -568,7 +568,7 @@ class DeviceIconPanel(QWidget):
             tooltip = {
                 'ACTIVE': 'Device connected',
                 'RECONNECTING': 'Device disconnected - reconnecting automatically',
-                'NOT_FOUND': 'Configured device not found - check USB connection',
+                'NOT_FOUND': 'Device not connected - retrying...',
                 'DISCONNECTED': 'Device disconnected',
             }.get(dev_status)
             if tooltip:

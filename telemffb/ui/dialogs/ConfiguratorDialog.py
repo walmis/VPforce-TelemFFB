@@ -114,10 +114,7 @@ class ConfiguratorDialog(QDialog, Ui_ConfiguratorDialog):
 
         self.at_show_state = self.construct_setting_table()
 
-        if HapticEffect.device is not None:
-            self._dev_gains_at_show = HapticEffect.device.get_gains()
-        else:
-            self._dev_gains_at_show = None
+        self._dev_gains_at_show = self._read_device_gains()
 
         # self.read_gains()
 
@@ -298,8 +295,21 @@ class ConfiguratorDialog(QDialog, Ui_ConfiguratorDialog):
         self.activateWindow()
         super().show()
 
+    @staticmethod
+    def _read_device_gains():
+        """The device's gains, None when there is no device or it does not
+        answer."""
+        dev = HapticEffect.device
+        if dev is None:
+            return None
+        try:
+            return dev.get_gains()
+        except Exception as e:
+            logging.warning(f"Error getting gain values from the device: {e}")
+            return None
+
     def load_and_show(self, state=None):
-        self._dev_gains_at_show = HapticEffect.device.get_gains()
+        self._dev_gains_at_show = self._read_device_gains()
         self.at_show_state = state
         self.set_ui_from_state(state)
         self.show()

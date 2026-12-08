@@ -363,3 +363,86 @@ class TestAbsentDeviceAtOpen:
             assert rig.main.switch_to_device() is False
         assert [r for r in caplog.records if r.levelno >= logging.ERROR and r.exc_info]
         assert rig.ticker.started == 1
+
+
+class TestConnectionDialog:
+    """The connection-error dialog is for a device that is present but will
+    not open; an absent (unplugged or powered-off) device never shows it."""
+
+    @pytest.fixture
+    def dialogs(self, rig, monkeypatch):
+        shown = []
+        monkeypatch.setattr(rig.main.QMessageBox, 'warning',
+                            staticmethod(lambda *a, **k: shown.append(a)))
+        return shown
+
+    @pytest.fixture
+    def refusing_open(self, monkeypatch):
+        from telemffb.hw.ffb_rhino import HapticEffect
+
+        def refuse(cls, pid):
+            raise OSError("device busy")
+        monkeypatch.setattr(HapticEffect, 'open', classmethod(refuse))
+
+    @pytest.mark.parametrize('hidhide', [False, True])
+    def test_an_absent_device_shows_no_dialog(self, rig, dialogs, monkeypatch, hidhide):
+        monkeypatch.setattr(rig.main.utils, 'hidhide_running', lambda: hidhide)
+        rig.present = False
+        assert rig.main.switch_to_device() is False
+        assert dialogs == []
+
+    def test_an_absent_device_with_hidhide_running_logs_a_hint(self, rig, dialogs,
+                                                               monkeypatch, caplog):
+        import logging
+        rig.present = False
+        logged = {}
+        for hidhide in (False, True):
+            monkeypatch.setattr(rig.main.utils, 'hidhide_running', lambda: hidhide)
+            caplog.clear()
+            with caplog.at_level(logging.INFO):
+                rig.main.switch_to_device()
+            logged[hidhide] = len(caplog.records)
+        assert logged[True] == logged[False] + 1
+
+    def test_a_present_device_that_will_not_open_shows_the_dialog(self, rig, dialogs,
+                                                                  refusing_open):
+        assert rig.main.switch_to_device() is False
+        assert len(dialogs) == 1
+
+    def test_a_background_retry_shows_no_dialog(self, rig, dialogs, refusing_open):
+        assert rig.main.switch_to_device(show_error=False) is False
+        assert dialogs == []
+
+
+class TestConfiguratorDialogGains:
+    """The dialog reads the device's gains when built (at main window
+    startup) and when shown; a device that does not answer must not stop
+    either."""
+
+    @pytest.fixture
+    def silent_device(self, app, monkeypatch):
+        from telemffb.hw.ffb_rhino import HapticEffect
+        device = FakeDevice()
+
+        def refuse():
+            raise OSError("A device which does not exist was specified.")
+        device.get_gains = refuse
+        monkeypatch.setattr(HapticEffect, 'device', device, raising=False)
+        return device
+
+    def test_it_builds(self, silent_device):
+        from telemffb.ui.dialogs.ConfiguratorDialog import ConfiguratorDialog
+        dialog = ConfiguratorDialog(None)
+        assert dialog._dev_gains_at_show is None
+
+    @pytest.mark.parametrize('device_present', [True, False])
+    def test_it_shows(self, silent_device, monkeypatch, device_present):
+        from telemffb.hw.ffb_rhino import HapticEffect
+        from telemffb.ui.dialogs.ConfiguratorDialog import ConfiguratorDialog
+        dialog = ConfiguratorDialog(None)
+        monkeypatch.setattr(dialog, 'show', lambda: None)
+        monkeypatch.setattr(dialog, 'set_ui_from_state', lambda state: None)
+        if not device_present:
+            monkeypatch.setattr(HapticEffect, 'device', None, raising=False)
+        dialog.load_and_show()
+        assert dialog._dev_gains_at_show is None

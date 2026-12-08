@@ -575,33 +575,30 @@ def _open_device_and_derive(min_firmware_version='v1.0.18', show_error=True):
     G.device_di_guid / G.device_usbpid, wires the device signals to the
     main window, and fills every G.device_* value that describes the open
     device.  Returns (device, serial, firmware_version); device is None
-    when the open fails - with the connection-error dialog shown unless
-    ``show_error`` is False (background retries must not pop modals).
+    when the open fails.  A device that is present but will not open shows
+    the connection-error dialog unless ``show_error`` is False (background
+    retries must not pop modals); an absent one never does.
     """
     dev = None
     dev_serial = None
     dev_firmware_version = 'ERROR'
 
-    # An absent device is an expected state, not a fault: one line, the
-    # dialog, and the retry ticker the caller starts.  Only a device that
-    # is present but will not open is an error.
+    # An absent device (unplugged or powered off) is an expected state, not
+    # a fault: a log line, the device panel's status, and the retry ticker
+    # the caller starts.  Only a device that is present but will not open
+    # is an error.
     try:
         pid = int(G.device_usbpid, 16)
     except (TypeError, ValueError):
         pid = 0
     if not _device_present(G.device_di_guid, pid):
         logging.info(f"The configured '{G.device_type}' device is not "
-                     f"connected: {_device_description()}")
+                     f"connected: {_device_description()}; waiting for it")
+        if utils.hidhide_running():
+            logging.info("HidHide is running: if this device is on its hidden "
+                         "list, TelemFFB sees it only when on HidHide's "
+                         "allowed applications")
         G.device_connection_status = False
-        if show_error:
-            text = (f"The configured {G.device_type} device is not connected:<br>"
-                    f"{html.escape(_device_description())}<br><br>"
-                    "TelemFFB will open the device automatically when it is connected.<br>"
-                    "Please open the System Settings and verify the device configuration is correct")
-            if utils.hidhide_running():
-                text += ("<br><br><b>Possible Issue:</b><br>HidHide has been detected as running on this PC. If this device is on its hidden list, it "
-                         "will not be visible to TelemFFB unless TelemFFB is on HidHide's white-list of allowed applications.")
-            _warn_cannot_connect(text)
         return dev, dev_serial, dev_firmware_version
 
     try:
@@ -709,6 +706,7 @@ def _replay_device_setup():
     dev = HapticEffect.device
     if dev is None:
         return
+    _refresh_device_identity(dev)
     try:
         dev.set_deadzone(0)
     except Exception:
@@ -739,6 +737,35 @@ def _replay_device_setup():
             utils.log_device_gains("device recovery", gains)
         except Exception:
             logging.exception("Exception")
+
+
+def _refresh_device_identity(dev):
+    """Fill in the device details the open could not read.
+
+    A device being unplugged can still open for a moment; startup then
+    records an empty serial and no firmware version, and the reconnect
+    that follows is the first chance to read them.  Known values are
+    kept.  The main window's firmware label and device labels follow.
+    """
+    try:
+        G.device_info = dev.info
+        G.device_ident = dev.info.ident
+        if not getattr(G, 'device_serial', None):
+            G.device_serial = dev.serial
+        if (dev.caps.has_firmware_version
+                and getattr(G, 'device_firmware_version', None) in (None, '', 'ERROR')):
+            version = dev.get_firmware_version()
+            if version:
+                G.device_firmware_version = version
+                logging.info(f"Rhino Firmware: {version}")
+    except Exception:
+        logging.exception("Unable to read the device details after recovery")
+    main_window = getattr(G, 'main_window', None)
+    if main_window is not None:
+        try:
+            main_window.refresh_device_identity()
+        except Exception:
+            logging.exception("Device identity refresh failed")
 
 
 def _recovery_vpconf_profile():

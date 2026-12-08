@@ -54,6 +54,16 @@ def app():
     yield a
 
 
+@pytest.fixture(autouse=True)
+def _device_details_restored(monkeypatch):
+    """The recovery replay fills in the device details in G; put them back
+    after each test."""
+    import telemffb.globals as G
+    for name in ('device_info', 'device_ident', 'device_serial',
+                 'device_firmware_version', 'main_window'):
+        monkeypatch.setattr(G, name, getattr(G, name, None), raising=False)
+
+
 # ---------------------------------------------------------------------------
 # pure state derivation
 # ---------------------------------------------------------------------------
@@ -103,7 +113,8 @@ class TestPanelMapping:
         panel, stub = self._panel_with_stub(app)
         panel.set_device_status("joystick", "NOT_FOUND")
         stub.set_status_color.assert_called_once_with("error")
-        assert "not found" in stub.setToolTip.call_args[0][0]
+        stub.setToolTip.assert_called_once()
+        assert stub.setToolTip.call_args[0][0]
 
     def test_legacy_statuses_still_work(self, app):
         panel, stub = self._panel_with_stub(app)
@@ -322,3 +333,66 @@ class TestRecoveryRepushesVpconfProfile:
         # returns at once, so a read here would capture pre-push values as the
         # revert baseline; the push latches them when the profile has landed.
         assert order == ["push"]
+
+
+@pytest.mark.skipif(_main_module is None,
+                    reason="main.py requires winreg (Windows-only)")
+class TestRecoveryFillsDeviceDetails:
+    """A device being unplugged can still open for a moment, leaving startup
+    without its serial and firmware version.  The recovery replay reads
+    what is missing, keeps what is known, and refreshes the main window."""
+
+    @pytest.fixture(autouse=True)
+    def _context(self, monkeypatch):
+        import telemffb.globals as G
+
+        dev = MagicMock()
+        dev.connected = True
+        dev.serial = "SER1"
+        dev.info = SimpleNamespace(ident="Rhino FFB Monster")
+        dev.caps = SimpleNamespace(has_firmware_version=True)
+        dev.get_firmware_version.return_value = "v1.0.18-5"
+        monkeypatch.setattr(HapticEffect, 'device', dev)
+        monkeypatch.setattr(_main_module, 'upload_vpconf_profile', MagicMock())
+        monkeypatch.setattr(G, 'system_settings', _FakeSettings(), raising=False)
+        monkeypatch.setattr(G, 'current_vpconf_profile', None, raising=False)
+        monkeypatch.setattr(G, 'telem_manager', None, raising=False)
+        monkeypatch.setattr(G, 'vpconf_configurator_gains', None, raising=False)
+        G.main_window = MagicMock()
+        self.G = G
+        self.dev = dev
+
+    def test_missing_details_are_read(self):
+        self.G.device_serial = ''
+        self.G.device_firmware_version = None
+        _main_module._replay_device_setup()
+        assert self.G.device_serial == "SER1"
+        assert self.G.device_firmware_version == "v1.0.18-5"
+        assert self.G.device_ident == "Rhino FFB Monster"
+        self.G.main_window.refresh_device_identity.assert_called_once()
+
+    def test_known_details_are_kept(self):
+        self.G.device_serial = "SER0"
+        self.G.device_firmware_version = "v1.0.17"
+        _main_module._replay_device_setup()
+        assert self.G.device_serial == "SER0"
+        assert self.G.device_firmware_version == "v1.0.17"
+        self.dev.get_firmware_version.assert_not_called()
+
+    def test_an_unreadable_firmware_version_stays_missing(self):
+        self.G.device_firmware_version = None
+        self.dev.get_firmware_version.return_value = None
+        _main_module._replay_device_setup()
+        assert self.G.device_firmware_version is None
+
+    def test_a_device_without_a_firmware_version_is_not_asked(self):
+        self.G.device_firmware_version = None
+        self.dev.caps.has_firmware_version = False
+        _main_module._replay_device_setup()
+        self.dev.get_firmware_version.assert_not_called()
+
+    def test_a_failing_read_does_not_stop_the_replay(self):
+        self.G.device_firmware_version = None
+        self.dev.get_firmware_version.side_effect = OSError("device gone")
+        _main_module._replay_device_setup()
+        self.dev.set_deadzone.assert_called()
