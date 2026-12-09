@@ -5805,6 +5805,8 @@
 		<BMS>true</BMS>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
@@ -5824,6 +5826,8 @@
 		<BMS>true</BMS>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
@@ -5845,6 +5849,8 @@
 		<BMS>true</BMS>
 		<MSFS>true</MSFS>
 		<XPLANE>true</XPLANE>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
@@ -5865,6 +5871,8 @@
 		<DCS>true</DCS>
 		<BMS>true</BMS>
 		<MSFS>true</MSFS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
@@ -5883,6 +5891,8 @@
 		<DCS>true</DCS>
 		<BMS>true</BMS>
 		<MSFS>true</MSFS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
