@@ -52,6 +52,10 @@ deg = math.pi / 180
 fpss2gs = conv.fpss2gs
 mpss2gs = conv.mpss2gs
 
+# A landing gear at least this far off the centerline is a main gear; the
+# tail or nose wheel sits on it.
+MAIN_GEAR_MIN_LATERAL_M = 0.3
+
 dbg_en = 0
 dbg_lvl = 0
 def dbg(level, *args, **kwargs):
@@ -203,7 +207,8 @@ class IL2TelemParser(TelemParserBase):
         self.gun_data_dict: dict = {}
         self.guns_fired: list = [0]
         self.gunfire_dict: dict = {}
-        self.wheel_data: list = []
+        # landing gear index -> lateral offset from the centerline (m)
+        self.wheel_lateral_m: dict[int, float] = {}
         self.bombs_data: list = []
         self.bombs_released: list = [0,0]
         self.rockets_data: list = []
@@ -272,7 +277,7 @@ class IL2TelemParser(TelemParserBase):
         self.telem_data["EngRPM"] = self.rpm_pcts
 
         # self.telem_data['Manifold'] = list(self.state.intake_manifold_pressure_pa)
-        self.telem_data['GearPos'] = list(self.state.landing_gear_position)
+        self.telem_data['GearPos'] = self._main_gear_positions()
 
         # Reorder gear to match DCS for function re-use.
         pressure = self.state.landing_gear_pressure
@@ -347,6 +352,20 @@ class IL2TelemParser(TelemParserBase):
         else:
             self._il2_stop_state = False
             return packet
+
+    def _main_gear_positions(self) -> list[float]:
+        """Extension of the main landing gears, 0 (up) to 1 (down).
+
+        IL-2 reports a position for every gear, a fixed tail wheel included,
+        in no fixed order; a fixed tail wheel reads 1 after a ground start and
+        0 after an air start.  The gear setup event gives each gear's place on
+        the airframe, and only the gears off the centerline are kept.  Until
+        that event has arrived, every gear is reported.
+        """
+        positions = list(self.state.landing_gear_position)
+        mains = [pos for i, pos in enumerate(positions)
+                 if abs(self.wheel_lateral_m.get(i, 0.0)) >= MAIN_GEAR_MIN_LATERAL_M]
+        return mains or positions
 
     def decode_motion(self, data : BinaryDataReader):
         tick = data.get_uint32()
@@ -574,6 +593,7 @@ class IL2TelemParser(TelemParserBase):
                 index2 = data.get_uint16()
                 offset = data.get_vector3f() # wheel positions in 3d space
                 dbg(1,f"{index=} {index2=} {offset=}")
+                self.wheel_lateral_m[index] = offset[2]
 
 
             elif eventType == EventType.BombRelease:
