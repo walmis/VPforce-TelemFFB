@@ -101,3 +101,18 @@ class TestUpdateAction:
         item entirely) - the result handler must tolerate that."""
         checker.update_version_result("9.9.9", "http://example.com/download")
         assert checker.latest_version == "9.9.9"
+
+
+class TestSiteUnavailable:
+    def test_unavailable_shows_site_unavailable_and_completes(self, checker):
+        action = QAction("Install Latest TelemFFB")
+        action.setDisabled(True)
+        checker.bind_action(action)
+        seen = []
+        checker.version_check_complete.connect(lambda: seen.append(1))
+
+        checker.update_version_result("unavailable", "unavailable")
+
+        assert checker.mw.version_label.text() == "Version Status: Site unavailable"
+        assert not action.isEnabled()
+        assert seen == [1]
