@@ -351,16 +351,20 @@ class ConfigResolver:
             return [], None
 
         class_data: list[ClassDataRow] = []
+        # Most specific first; the first row for a setting wins.
         xpaths = [
             f'.//classdefaults_{sim}[sim="{sim}"][type="{cls}"][device="{dev}"]',
             f'.//classdefaults_any[sim="any"][type="{cls}"][device="{dev}"]',
             f'.//classdefaults_{sim}[sim="{sim}"][type="{cls}"][device="any"]',
             f'.//classdefaults_any[sim="any"][type="{cls}"][device="any"]',
         ]
+        seen: set[str] = set()
         for xp in xpaths:
             for elem in root.findall(xp):
                 name_elem = elem.find('name')
-                if name_elem is not None and name_elem.text is not None:
+                if (name_elem is not None and name_elem.text is not None
+                        and name_elem.text not in seen):
+                    seen.add(name_elem.text)
                     class_data.append({
                         'name': name_elem.text,
                         'value': elem.findtext('value', ''),

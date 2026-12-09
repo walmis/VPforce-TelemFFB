@@ -876,6 +876,52 @@ class TestReadDefaultClassData:
             assert d["replaced"] == "Class Default"
 
 
+class TestClassDefaultPrecedence:
+    """The most specific class default for a setting is the one applied:
+    this sim and device, any sim and this device, this sim and any device,
+    then any sim and any device."""
+
+    LAYERS = {
+        'sim_device': ('IL2', 'joystick'),
+        'any_sim_device': ('any', 'joystick'),
+        'sim_any_device': ('IL2', 'any'),
+        'any': ('any', 'any'),
+    }
+
+    @pytest.fixture
+    def layered(self, tmp_path):
+        def write(layers):
+            rows = ''.join(
+                f'<classdefaults_{sim}><name>gear_buffet_speed_low</name>'
+                f'<type>PropellerAircraft</type><value>{layer}</value>'
+                f'<sim>{sim}</sim><device>{device}</device></classdefaults_{sim}>'
+                for layer, (sim, device) in ((n, self.LAYERS[n]) for n in layers))
+            defaults = tmp_path / 'defaults.xml'
+            user = tmp_path / 'userconfig.xml'
+            defaults.write_text(f'<?xml version="1.0"?><TelemFFB>{rows}</TelemFFB>')
+            user.write_text('<?xml version="1.0"?><TelemFFB></TelemFFB>')
+            xmlutils.update_vars('joystick', str(user), str(defaults))
+            xmlutils.update_roots()
+            data, _ = xmlutils.read_default_class_data('IL2', 'PropellerAircraft')
+            return [d['value'] for d in data if d['name'] == 'gear_buffet_speed_low']
+        yield write
+        xmlutils.auto_user_root = None
+        xmlutils.auto_user_tree = None
+        xmlutils.auto_defaults_root = None
+        xmlutils.device = ""
+        xmlutils.userconfig_path = ""
+        xmlutils.defaults_path = ""
+
+    @pytest.mark.parametrize('layers, applied', [
+        (['sim_device', 'any_sim_device', 'sim_any_device', 'any'], 'sim_device'),
+        (['any_sim_device', 'sim_any_device', 'any'], 'any_sim_device'),
+        (['sim_any_device', 'any'], 'sim_any_device'),
+        (['any'], 'any'),
+    ])
+    def test_the_most_specific_layer_is_applied(self, layered, layers, applied):
+        assert layered(layers) == [applied]
+
+
 # ─────────────────────────────────────────────────────────────
 # read_sc_overrides / update_sc_overrides_with_user
 # ─────────────────────────────────────────────────────────────
