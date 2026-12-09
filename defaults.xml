@@ -14339,6 +14339,22 @@
 			<sim>IL2</sim>
 			<device>pedals</device>
 		</classdefaults_IL2>
+		<classdefaults_IL2>
+			<name>gear_buffet_speed_low</name>
+			<type>PropellerAircraft</type>
+			<value>130</value>
+			<unit>kt</unit>
+			<sim>IL2</sim>
+			<device>any</device>
+		</classdefaults_IL2>
+		<classdefaults_IL2>
+			<name>gear_buffet_speed_high</name>
+			<type>PropellerAircraft</type>
+			<value>200</value>
+			<unit>kt</unit>
+			<sim>IL2</sim>
+			<device>any</device>
+		</classdefaults_IL2>
 		<classdefaults_IL2K>
 			<name>il2_dynamic_gunfire_mode</name>
 			<type>JetAircraft</type>
@@ -14555,6 +14571,22 @@
 			<value>1.0</value>
 			<sim>IL2K</sim>
 			<device>pedals</device>
+		</classdefaults_IL2K>
+		<classdefaults_IL2K>
+			<name>gear_buffet_speed_low</name>
+			<type>PropellerAircraft</type>
+			<value>130</value>
+			<unit>kt</unit>
+			<sim>IL2K</sim>
+			<device>any</device>
+		</classdefaults_IL2K>
+		<classdefaults_IL2K>
+			<name>gear_buffet_speed_high</name>
+			<type>PropellerAircraft</type>
+			<value>200</value>
+			<unit>kt</unit>
+			<sim>IL2K</sim>
+			<device>any</device>
 		</classdefaults_IL2K>
 <classdefaults_BMS>
 			<name>afterburner_effect_enabled</name>
