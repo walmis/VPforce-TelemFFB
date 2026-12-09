@@ -152,6 +152,8 @@ class UpdateChecker(QObject):
         elif vers == "error":
             status_text = "UNKNOWN"
             self.mw.version_label.setText(f'Version Status: {status_text}')
+        elif vers == "unavailable":
+            self.mw.version_label.setText('Version Status: Site unavailable')
         elif vers == 'dev':
             if is_exe:
                 self.mw.version_label.setText('Version Status: <b>Development Build</b>')

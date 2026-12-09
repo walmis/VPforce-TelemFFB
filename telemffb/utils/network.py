@@ -702,7 +702,26 @@ def sock_readable(s) -> bool:
     return s in r
 
 
+def _fetch_failure_reason(exc) -> str:
+    """A one-line reason a version-manifest fetch failed, for the log."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(
+            getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+        return "timed out"
+    if isinstance(exc, urllib.error.URLError):
+        return f"connection failed ({exc.reason})"
+    if isinstance(exc, (ValueError, KeyError, TypeError)):
+        return "unexpected response"
+    return str(exc)
+
+
 class FetchLatestVersion(QThread):
+    """Fetches the update site's latest.json off the main thread and emits
+    ``version_result_signal(version, url)``: a newer version and its URL, or
+    one of the statuses ``uptodate``, ``dev``, ``dirty``, ``unavailable``
+    (the site could not be reached or answered with something unusable,
+    logged as a one-line warning) or ``error`` (anything unexpected)."""
     workers = []
 
     version_result_signal = pyqtSignal(str, str)
@@ -726,6 +745,7 @@ class FetchLatestVersion(QThread):
             url = "https://vpforcecontrols.com/downloads/TelemFFB/"
             file = "latest.json"
             send_url = url + file
+            unavailable = False
 
             if 'dirty' in current_version:
                 logging.info("Running from source with locally modified files, skipping version check")
@@ -734,12 +754,21 @@ class FetchLatestVersion(QThread):
                     latest = fetch_json_url(send_url, timeout=10)
                     latest_version = latest["version"]
                     latest_url = url + latest["filename"]
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    # The site is down or unreachable, or served something
+                    # that is not the manifest: expected now and then, so a
+                    # warning without a traceback rather than an error.
+                    unavailable = True
+                    logging.warning("New version check unavailable: %s (%s)",
+                                    _fetch_failure_reason(e), send_url)
                 except Exception as e:
                     logging.exception(f"Error checking latest version status: {url}")
                     self.error_signal.emit(str(e))
             if getattr(sys, 'frozen', False):
                 if 'local' in current_version or 'dirty' in current_version:
                     self.version_result_signal.emit('dev', 'dev')
+                elif unavailable:
+                    self.version_result_signal.emit("unavailable", "unavailable")
                 elif current_version != latest_version and latest_version is not None and latest_url is not None:
                     logging.debug(f"Current version: {current_version} | Latest version: {latest_version}")
                     self.version_result_signal.emit(latest_version, latest_url)
