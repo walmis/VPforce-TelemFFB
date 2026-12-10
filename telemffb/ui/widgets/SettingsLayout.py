@@ -1520,7 +1520,7 @@ class SettingsLayout(QGridLayout):
 
         if item['datatype'] == 'd_int':
 
-            d_val = int(item['value'])
+            d_val = float(item['value'])
             factor = float(item['sliderfactor'])
             val = int(round(d_val / factor))
             if self.show_slider_debug:
@@ -1531,7 +1531,7 @@ class SettingsLayout(QGridLayout):
             else:
                 d_slider.setRange(int(validvalues[0]), int(validvalues[1]))
             d_slider.setValue(val)
-            value_label.setText(str(d_val))
+            value_label.setText(str(int(d_val)) if d_val.is_integer() else str(d_val))
             d_slider.valueChanged.connect(lambda value: self.d_slider_changed(write=False))  # update label on every change
             d_slider.delayedValueChanged.connect(lambda value: self.d_slider_changed(write=True)) # only write config when delay timer triggers
             sl_layout = QHBoxLayout()
@@ -1557,7 +1557,7 @@ class SettingsLayout(QGridLayout):
         if item['datatype'] == 'spin_int':
             spin_box = QSpinBox()
             spin_box.blockSignals(True)
-            spin_box.setValue(int(item['value']))
+            spin_box.setValue(int(round(float(item['value']))))
             spin_box.blockSignals(False)
             spin_box.setMinimumWidth(80)
             spin_box.setAlignment(Qt.AlignmentFlag.AlignHCenter)
