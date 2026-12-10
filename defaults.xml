@@ -4192,7 +4192,7 @@
 		<grouping>Vibration</grouping>
 		<parentgroup>aerodynamics</parentgroup>
 		<order>11000.4</order>
-		<datatype>d_int</datatype>
+		<datatype>d_float</datatype>
 		<name>buffet_aoa</name>
 		<displayname>Buffet Onset Aoa</displayname>
 		<prereq>aoa_buffeting_enabled</prereq>
@@ -4202,7 +4202,8 @@
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
-		<validvalues>0,30</validvalues>
+		<sliderfactor>.1</sliderfactor>
+		<validvalues>0,300</validvalues>
 		<value>10</value>
 		<unit>deg</unit>
 	</defaults>
@@ -4211,7 +4212,7 @@
 		<grouping>Vibration</grouping>
 		<parentgroup>aerodynamics</parentgroup>
 		<order>11000.5</order>
-		<datatype>d_int</datatype>
+		<datatype>d_float</datatype>
 		<name>stall_aoa</name>
 		<displayname>Stall AoA</displayname>
 		<prereq>aoa_buffeting_enabled</prereq>
@@ -4221,7 +4222,8 @@
 		<joystick>true</joystick>
 		<pedals>true</pedals>
 		<collective>true</collective>
-		<validvalues>0,30</validvalues>
+		<sliderfactor>.1</sliderfactor>
+		<validvalues>0,300</validvalues>
 		<value>15</value>
 		<unit>deg</unit>
 	</defaults>
