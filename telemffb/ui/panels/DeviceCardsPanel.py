@@ -47,8 +47,8 @@ from telemffb.ui.widgets.custom_widgets import LabeledToggle, Toggle
 from telemffb.ui.theme.props import set_state_prop
 from PyQt6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QRadioButton, QSizePolicy, QToolButton,
-    QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 #: Device icon choices for the joystick role's devices: settings value ->
@@ -170,6 +170,14 @@ class DeviceRow(QWidget):
         options.setSpacing(8)
         self.options.setVisible(False)
         outer.addWidget(self.options)
+        # the device's simultaneous-effect limit, on a line of its own
+        # under the options; shown only for a DirectInput device
+        self.limits = QWidget()
+        limits = QHBoxLayout(self.limits)
+        limits.setContentsMargins(24, 0, 0, 0)
+        limits.setSpacing(8)
+        self.limits.setVisible(False)
+        outer.addWidget(self.limits)
 
         if alternates:
             # a real radio: the marker MOVES between rows (the card's
@@ -354,6 +362,43 @@ class DeviceRow(QWidget):
                 w.setParent(self)
                 w.setVisible(False)
         options.addStretch(1)
+
+        from telemffb.hw.ffb_dinput import EFFECT_LIMIT_MAX, EFFECT_LIMIT_MIN
+        self.effect_limit_box = QCheckBox('Limit Simultaneous Effects')
+        self.effect_limit_box.setObjectName(
+            selector_name.replace('cb_select', 'cb_effect_limit'))
+        self.effect_limit_box.setToolTip(
+            "Limit the number of simultaneous effects TelemFFB can create on "
+            "the device.\n\n"
+            "When a new effect has no free slot, TelemFFB may replace an "
+            "effect that has a lower priority. From highest to lowest:\n"
+            "1. Spring (the primary FFB effect)\n"
+            "2. Damper\n"
+            "3. Friction\n"
+            "4. Constant force (G, elevator droop, ground rumbles, "
+            "turbulence, etc.)\n"
+            "5. Inertia\n"
+            "6. Periodic cues (rumble, shakes, buffets)\n\n"
+            "- An effect can only replace effects ranked below it. A new "
+            "periodic cue can also replace a cue that has stopped, but never "
+            "one that is still playing.\n"
+            "- Stopped but still held effects are replaced before active "
+            "ones. After that, the lowest-ranked effect is replaced first, "
+            "and among effects of the same rank, the oldest.\n"
+            "- When nothing can be replaced, the new effect is skipped, and "
+            "it gets a slot as soon as one frees up.")
+        self.effect_limit_spin = QSpinBox()
+        self.effect_limit_spin.setObjectName(
+            selector_name.replace('cb_select', 'sb_effect_limit'))
+        self.effect_limit_spin.setRange(EFFECT_LIMIT_MIN, EFFECT_LIMIT_MAX)
+        self.effect_limit_spin.setValue(EFFECT_LIMIT_MAX)
+        self.effect_limit_spin.setEnabled(False)
+        self.effect_limit_spin.setToolTip(
+            "Maximum number of simultaneous effects")
+        self.effect_limit_box.toggled.connect(self.effect_limit_spin.setEnabled)
+        limits.addWidget(self.effect_limit_box)
+        limits.addWidget(self.effect_limit_spin)
+        limits.addStretch(1)
         row.addStretch(1)
 
         if alternates:
@@ -560,6 +605,27 @@ class DeviceRow(QWidget):
                 target = (standard + 180) % 360 if reverse else standard
                 rotate = (rotate + target - current) % 360
         return (mirror_x, mirror_y, reflect, rotate)
+
+    def show_effect_limit(self, limit):
+        """Show the effect-limit controls set to ``limit`` (0 for no
+        limit); None hides them (not a DirectInput device)."""
+        from telemffb.hw.ffb_dinput import EFFECT_LIMIT_MAX
+        show = limit is not None
+        self.limits.setVisible(show)
+        self.effect_limit_box.blockSignals(True)
+        self.effect_limit_box.setChecked(bool(limit))
+        self.effect_limit_box.blockSignals(False)
+        self.effect_limit_spin.setValue(int(limit) if limit else EFFECT_LIMIT_MAX)
+        self.effect_limit_spin.setEnabled(bool(limit))
+
+    def effect_limit_value(self):
+        """The limit (0 for no limit), or None while the controls are
+        hidden (isHidden, not isVisibleTo; see axis_choice_value)."""
+        if self.limits.isHidden():
+            return None
+        if not self.effect_limit_box.isChecked():
+            return 0
+        return self.effect_limit_spin.value()
 
     def device_icon(self) -> str:
         if self.icon_group is None:

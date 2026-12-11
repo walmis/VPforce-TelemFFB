@@ -408,6 +408,73 @@ class TestAxisInvert(TestAxisChooser):
         assert dlg._pending_devpaths['dinput_invert_pedals'] is False
 
 
+class TestEffectLimitControls(TestAxisChooser):
+    """Limit Simultaneous Effects shows on any row holding a DirectInput
+    device, reads the device's stored limit, and stages it under the
+    device's VID:PID key at save ('' for no limit)."""
+
+    KEY = 'dinput_effect_limit_346E_0005'         # _FakeDIDevice's ids
+
+    def test_hidden_until_a_di_device_is_selected(self, monkeypatch):
+        dlg = self._dialog(monkeypatch)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        assert row.effect_limit_value() is None
+        self._select_di(dlg.cb_select_j)
+        assert row.effect_limit_value() == 0
+        assert not row.effect_limit_spin.isEnabled()
+
+    def test_checking_the_box_starts_at_the_maximum(self, monkeypatch):
+        from telemffb.hw.ffb_dinput import EFFECT_LIMIT_MAX
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        row.effect_limit_box.setChecked(True)
+        assert row.effect_limit_spin.isEnabled()
+        assert row.effect_limit_value() == EFFECT_LIMIT_MAX
+
+    def test_the_stored_limit_is_restored_and_staged_back(self, monkeypatch):
+        dlg = self._dialog(monkeypatch, extra={self.KEY: '10'})
+        self._select_di(dlg.cb_select_p)
+        row = dlg.device_cards.cards['pedals'].primary_row
+        assert row.effect_limit_value() == 10
+        dlg._stage_effect_limits()
+        assert dlg._pending_devpaths[self.KEY] == '10'
+
+    def test_a_change_is_staged_under_the_device_key(self, monkeypatch):
+        from telemffb.hw.ffb_dinput import parse_effect_limit
+        dlg = self._dialog(monkeypatch, extra={self.KEY: '10'})
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        row.effect_limit_spin.setValue(12)
+        dlg._stage_effect_limits()
+        assert parse_effect_limit(dlg._pending_devpaths[self.KEY]) == 12
+        row.effect_limit_box.setChecked(False)
+        dlg._stage_effect_limits()
+        assert parse_effect_limit(dlg._pending_devpaths[self.KEY]) is None
+
+    def test_a_native_device_row_stages_nothing(self, monkeypatch):
+        dlg = self._dialog(monkeypatch)
+        dlg._stage_effect_limits()
+        assert not any(k.startswith('dinput_effect_limit_')
+                       for k in dlg._pending_devpaths)
+
+    def test_a_known_device_shows_its_default_limit(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_EFFECT_LIMITS, (0x346E, 0x0005), 10)
+        dlg = self._dialog(monkeypatch)
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        assert row.effect_limit_value() == 10
+
+    def test_a_stored_no_limit_overrides_the_known_default(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_EFFECT_LIMITS, (0x346E, 0x0005), 10)
+        dlg = self._dialog(monkeypatch, extra={self.KEY: ''})
+        self._select_di(dlg.cb_select_j)
+        row = dlg.device_cards.cards['joystick'].primary_row
+        assert row.effect_limit_value() == 0
+
+
 class TestForceFrameControls(TestAxisChooser):
     """The force-frame controls (Mirror X, Mirror Y, rotation) show on any
     row holding a DirectInput device, read the device's stored frame, and

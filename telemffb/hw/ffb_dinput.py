@@ -96,6 +96,17 @@ SUPPORTED_EFFECTS = frozenset([
 
 CONDITION_EFFECTS = frozenset([EFFECT_SPRING, EFFECT_DAMPER, EFFECT_INERTIA, EFFECT_FRICTION])
 
+#: How firmly an effect holds its slot when the pool is full, highest
+#: first: an effect may evict only effects ranked strictly below it, and
+#: a periodic also a stopped periodic.  Periodic cues rank 0.
+EFFECT_EVICTION_RANK = {
+    EFFECT_SPRING: 5,
+    EFFECT_DAMPER: 4,
+    EFFECT_FRICTION: 3,
+    EFFECT_CONSTANT: 2,
+    EFFECT_INERTIA: 1,
+}
+
 #: CP emulation makes center-point reads meaningful, so the flag is on even
 #: though the data is software-tracked rather than device-reported.
 DINPUT_CAPABILITIES = ffb_backend.DeviceCapabilities(has_cp_telemetry=True)
@@ -499,6 +510,58 @@ def force_frame_setting_key(vendor_id: int, product_id: int) -> str:
     Keyed by USB ids: the frame is a property of the base, whatever role
     or slot it serves in."""
     return f'dinput_force_frame_{vendor_id:04X}_{product_id:04X}'
+
+
+#: the range of a stored simultaneous-effect limit
+EFFECT_LIMIT_MIN = 4
+EFFECT_LIMIT_MAX = 64
+
+
+def effect_limit_setting_key(vendor_id: int, product_id: int) -> str:
+    """Where a DirectInput device's simultaneous-effect limit is stored.
+    Keyed by USB ids: the effect pool is a property of the base, whatever
+    role or slot it serves in."""
+    return f'dinput_effect_limit_{vendor_id:04X}_{product_id:04X}'
+
+
+def parse_effect_limit(value) -> Optional[int]:
+    """The limit from the stored form, clamped to EFFECT_LIMIT_MIN ..
+    EFFECT_LIMIT_MAX; None (no limit) for '' or 0 or anything unreadable."""
+    try:
+        limit = int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+    if limit <= 0:
+        return None
+    return clamp(limit, EFFECT_LIMIT_MIN, EFFECT_LIMIT_MAX)
+
+
+def effect_limit_to_setting(limit: Optional[int]) -> str:
+    """The stored form: the clamped limit, or '' for an explicit no limit."""
+    parsed = parse_effect_limit(limit)
+    return '' if parsed is None else str(parsed)
+
+
+#: Devices known to crash their driver past a number of simultaneous
+#: effects, by USB ids.  Used when nothing is stored for the device; a
+#: stored value (an explicit no limit included) wins.  An entry needs a
+#: measured limit behind it.
+KNOWN_EFFECT_LIMITS = {
+    (0x25BB, 0x00D4): 10,               # Brunner CLS-E MK II yoke, PID probe of 2026-11-05
+}
+
+
+def resolve_effect_limit(stored, vendor_id: int, product_id: int) -> tuple:
+    """(limit or None, is_known_default) for a device.  ``stored`` is the
+    setting's value: None when nothing is stored, '' for an explicit no
+    limit.  A stored value wins; with none, the device's entry in
+    :data:`KNOWN_EFFECT_LIMITS`; else no limit."""
+    if stored is not None:
+        return parse_effect_limit(stored), False
+    known = KNOWN_EFFECT_LIMITS.get((int(vendor_id or 0), int(product_id or 0)))
+    if known is None:
+        return None, False
+    return parse_effect_limit(known), True
 
 
 #: Bases known to read forces in a frame other than DirectInput's, by USB
@@ -1474,9 +1537,16 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
 
     Mirrors FFBRhino's observable behavior: 1ms Qt-timer polling, button and
     hat press/release signals, deviceConnected on loss/reacquire, effect
-    creation returning None when the pool is exhausted (after tier-1
+    creation returning None when the pool is exhausted (after ranked
     eviction fails).
     """
+
+    #: effect caps learned this session from a driver that crashed on a
+    #: create instead of answering full, by device GUID: in memory only,
+    #: so they outlive a re-open or a device switch but not the process
+    _session_effect_caps: Dict[str, int] = {}
+    #: the GUIDs whose cap has been reported to the user this session
+    _session_cap_reported: set = set()
 
     @property
     def caps(self) -> ffb_backend.DeviceCapabilities:
@@ -1540,10 +1610,14 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._axis_inversion_override: Optional[Tuple[bool, bool]] = None
         # an axis choice in force instead of the stored one, or None
         self._axis_choice_override: Optional[str] = None
+        # the stored simultaneous-effect limit, or None for no limit
+        self._stored_effect_limit: Optional[int] = None
+        self._refused_types: set = set()
 
         self._handle = self.bridge.open(guid)
         self._apply_axis_map()
         self._apply_force_frame()
+        self._apply_effect_limit()
         self._log_autocenter_state()
 
         super().__init__()
@@ -1635,10 +1709,10 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
 
     def request_axis_map_reapply(self):
         """A settings save may have changed this role's axis or invert
-        choice, or this device's force frame: re-resolve and re-apply on
-        the next poll tick.  Called from any thread (a settings save, the
-        IPC listener) - the device work happens on this instance's own
-        timer, and an unchanged map is a no-op there.
+        choice, or this device's force frame or effect limit: re-resolve
+        and re-apply on the next poll tick.  Called from any thread (a
+        settings save, the IPC listener) - the device work happens on this
+        instance's own timer, and an unchanged map is a no-op there.
         """
         self._axis_map_reapply = True
 
@@ -1747,6 +1821,52 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             if handle is not None and handle.effect_id:
                 handle.repush()
 
+    def _desired_effect_limit(self) -> tuple:
+        """(limit or None, is_known_default) for this device."""
+        settings = getattr(G, 'system_settings', None)
+        if settings is None or not self.info.vendor_id:
+            return None, False
+        try:
+            return resolve_effect_limit(
+                settings.get(effect_limit_setting_key(
+                    self.info.vendor_id, self.info.product_id), None),
+                self.info.vendor_id, self.info.product_id)
+        except Exception:
+            logging.exception("DirectInput effect limit resolution failed; "
+                              "using no limit")
+            return None, False
+
+    def _apply_effect_limit(self):
+        """Adopt the stored (or known-device) simultaneous-effect limit.
+        Effects already held stay; the limit applies from the next create,
+        which evicts down to it."""
+        limit, is_default = self._desired_effect_limit()
+        if limit == self._stored_effect_limit:
+            return
+        self._stored_effect_limit = limit
+        source = " (known-device default)" if is_default else ""
+        logging.info(f"DirectInput effect limit ({self.info.vidpid()}): "
+                     + (f"{limit} simultaneous effects{source}" if limit else "none"))
+
+    @property
+    def effect_limit(self) -> Optional[int]:
+        """The most effects this device may hold at once: the lower of
+        the stored limit and a cap learned this session; None for no
+        limit."""
+        limits = [n for n in (self._stored_effect_limit,
+                              self._session_effect_caps.get(self.guid))
+                  if n]
+        return min(limits) if limits else None
+
+    def _live_effect_count(self) -> int:
+        """The effects this device holds on the bridge right now."""
+        count = 0
+        for ref in list(self._effect_handles):
+            effect = ref()
+            if effect is not None and effect.effect_id:
+                count += 1
+        return count
+
     def _log_autocenter_state(self):
         """Say whether the device's own centering spring was switched off.
 
@@ -1835,6 +1955,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             try:
                 self._apply_axis_map(recover=True)
                 self._apply_force_frame(live=True)
+                self._apply_effect_limit()
             except Exception:
                 logging.exception("live axis-map re-apply failed")
         try:
@@ -1991,7 +2112,8 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._next_priority_recovery = now + self._priority_retry_gap
         self._reset_and_invalidate("FFB priority lost")
 
-    def _note_native_fault(self, where: str) -> None:
+    def _note_native_fault(self, where: str, reported: bool = False,
+                           detail: Optional[str] = None) -> None:
         """A bridge call faulted inside the DLL or the driver (an access
         violation arrives at Python as an OSError from ctypes).  The
         DirectInput state on this device is now untrustworthy: its effect
@@ -2003,12 +2125,18 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         thread - the request is drained by this instance's poll timer on
         the main thread, which is where the release/re-open and its
         single-shot retry must run.  Called from within an ``except``
-        block; the report latches until the re-open succeeds, so a wedged
-        driver cannot re-fault and re-log at telemetry rate.
+        block, or with ``detail``: the bridge's text for a fault it caught
+        itself and answered with DIB_ERR_DISCONNECTED.  The report latches
+        until the re-open succeeds, so a wedged driver cannot re-fault and
+        re-log at telemetry rate.  ``reported``: the caller already raised
+        an ERROR for this fault, and the trace is logged as a WARNING.
         """
         if not self._native_fault:
             self._native_fault = True
-            logging.exception(f"DirectLink native fault in {where} - reopening the device")
+            message = f"DirectLink native fault in {where} - reopening the device"
+            logging.log(logging.WARNING if reported else logging.ERROR,
+                        f"{message}: {detail}" if detail else message,
+                        exc_info=detail is None)
         else:
             logging.debug(f"DirectLink native fault in {where} (re-open pending)")
         self._invalidate_effects()
@@ -2088,20 +2216,103 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._start_seq += 1
         self._last_started[id(handle)] = self._start_seq
 
-    def _evict_one_periodic(self) -> bool:
-        """Free a slot by dropping the least-recently-started periodic cue.
-        Returns True when something was evicted."""
+    @staticmethod
+    def _eviction_rank(effect_type: int) -> int:
+        return EFFECT_EVICTION_RANK.get(effect_type, 0)
+
+    def _may_evict(self, effect_type: int, victim: DInputEffectHandle) -> bool:
+        """Whether a new ``effect_type`` may take ``victim``'s slot: only
+        from a lower rank, except that a periodic may also replace a
+        stopped periodic.  Never a playing one: an evicted effect
+        re-creates on its next start, so two playing periodics would
+        evict each other every frame."""
+        if effect_type in PERIODIC_EFFECTS and victim.type in PERIODIC_EFFECTS:
+            return not victim._device_playing
+        return self._eviction_rank(victim.type) < self._eviction_rank(effect_type)
+
+    def _evict_for(self, effect_type: int) -> bool:
+        """Free a slot for a new ``effect_type`` effect.  Among the
+        effects it may evict, a stopped one goes before a playing one
+        whatever its rank, then the lowest rank, then the least recently
+        started.  Returns True when something was evicted."""
         candidates = []
-        for ref in self._effect_handles:
+        for ref in list(self._effect_handles):
             effect = ref()
-            if effect and effect.effect_id and effect.type in PERIODIC_EFFECTS:
+            if (effect is not None and effect.effect_id
+                    and self._may_evict(effect_type, effect)):
                 candidates.append(effect)
         if not candidates:
             return False
-        victim = min(candidates, key=lambda e: self._last_started.get(id(e), 0))
-        logging.info(f"Effect pool full: evicting periodic cue {victim!r} to make room")
-        self.bridge.effect_destroy(victim.effect_id)
+        victim = min(candidates, key=lambda e: (
+            e._device_playing, self._eviction_rank(e.type),
+            self._last_started.get(id(e), 0)))
+        state = "playing" if victim._device_playing else "stopped"
+        logging.info(f"Effect pool full: evicting {state} {victim!r} to make "
+                     f"room for {effect_names.get(effect_type, effect_type)}")
+        try:
+            self.bridge.effect_destroy(victim.effect_id)
+        except OSError:
+            self._note_native_fault("effect_destroy (eviction)")
+            return False
         victim.invalidate()
+        return True
+
+    def _make_room(self, effect_type: int, detail: str, at_limit: bool = False) -> bool:
+        """The pool is full (the device answered so, or ``at_limit``: the
+        configured limit or the session cap is reached): evict for
+        ``effect_type``, or report the refusal.  Returns True when a slot
+        was freed and the create may retry."""
+        if self._evict_for(effect_type):
+            return True
+        if self._native_fault:
+            return False
+        # a refused effect retries on every frame: report it once until
+        # that type is created again.  A refused cue is only missing; a
+        # refused force-model effect changes what the stick does, and for
+        # a constant force nothing else reports it, unless the limit
+        # refused it: the user set it, or the cap's own error reported it
+        if effect_type in self._refused_types:
+            level = logging.DEBUG
+        else:
+            self._refused_types.add(effect_type)
+            level = (logging.WARNING if at_limit or effect_type in PERIODIC_EFFECTS
+                     else logging.ERROR)
+        logging.log(
+            level,
+            "Effects pool full, cannot create "
+            f"{effect_names.get(effect_type, effect_type)} effect [{detail}]")
+        return False
+
+    def _note_create_crash(self, held: int) -> bool:
+        """A create crashed natively while the device held ``held``
+        effects: a driver that crashes instead of answering full (the
+        Brunner CLS-E MK II yoke's, on the 11th effect of any type).  The
+        device is capped at ``held`` for the rest of the session, so the
+        ranked eviction takes over from the crash.  Returns True when the
+        user was told so (once per device per session)."""
+        # fewer than the setting's minimum is no pool size: a device whose
+        # slots were taken from outside (another process reset it, and the
+        # device kept the old effects) crashes there too
+        if held < EFFECT_LIMIT_MIN:
+            return False
+        cap = self.effect_limit
+        if cap is not None and cap <= held:
+            return False
+        self._session_effect_caps[self.guid] = held
+        if self.guid in self._session_cap_reported:
+            logging.warning(f"DirectInput effect cap for {self.info.product_string} "
+                            f"lowered to {held} after another driver crash")
+            return False
+        self._session_cap_reported.add(self.guid)
+        name = self.info.product_string
+        logging.error(
+            f"Could not create effect {held + 1} on {name}: its driver "
+            "crashed, which usually means the device's effect pool is full. "
+            "The sim may stop responding until TelemFFB is closed. "
+            f"TelemFFB will limit this device to {held} simultaneous effects "
+            "for the rest of this session. To prevent this, enable Limit "
+            f"Simultaneous Effects and set it to {held} for this device in "
+            "System Settings.")
         return True
 
     def create_effect(self, type) -> Optional[DInputEffectHandle]:
@@ -2114,6 +2325,14 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
 
         params = _default_params(type)
         while True:
+            # the driver is never asked for an effect past the limit
+            limit = self.effect_limit
+            held = self._live_effect_count()
+            if limit is not None and held >= limit:
+                if self._make_room(type, f"limit: {limit} simultaneous effects",
+                                   at_limit=True):
+                    continue
+                return None
             try:
                 effect_id = self.bridge.effect_create(self._handle, type, params)
             except OSError:
@@ -2121,25 +2340,28 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
                 # access violation): the effect table and the driver state
                 # on this device are suspect - recover by re-opening, do
                 # not re-hammer this call at telemetry rate
-                self._note_native_fault(f"effect_create ({effect_names.get(type, type)})")
+                reported = self._note_create_crash(held)
+                self._note_native_fault(f"effect_create ({effect_names.get(type, type)})",
+                                        reported=reported)
                 return None
             if effect_id > 0:
                 break
-            if effect_id == DIB_ERR_DEVICE_FULL:
-                # read before an eviction makes other bridge calls
+            if effect_id == DIB_ERR_DISCONNECTED:
                 detail = self.bridge.last_error()
-                # tier 0 (conditions/constant = force model) may displace
-                # tier 1 (periodic cues); a periodic may displace an older cue
-                if self._evict_one_periodic():
+                if "driver fault" in detail:
+                    # the bridge caught the driver's crash itself
+                    reported = self._note_create_crash(held)
+                    self._note_native_fault(
+                        f"effect_create ({effect_names.get(type, type)})",
+                        reported=reported, detail=detail)
+                    return None
+            if effect_id == DIB_ERR_DEVICE_FULL:
+                # read before an eviction makes other bridge calls; the
+                # bridge's text says whether the device or a cap it set
+                # refused
+                detail = self.bridge.last_error()
+                if self._make_room(type, f"bridge: {detail}"):
                     continue
-                # a refused cue is only missing; a refused force-model
-                # effect changes what the stick does, and for a constant
-                # force nothing else reports it.  The bridge's text says
-                # whether the device or a cap it set refused.
-                logging.log(
-                    logging.WARNING if type in PERIODIC_EFFECTS else logging.ERROR,
-                    "Effects pool full, cannot create "
-                    f"{effect_names.get(type, type)} effect [bridge: {detail}]")
                 return None
             if effect_id == DIB_ERR_ACQUISITION:
                 # read before the rebuild below replaces it
@@ -2173,6 +2395,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             self._priority_lost = False
             self._priority_retry_gap = 0.0
             self._next_priority_recovery = 0.0
+        self._refused_types.discard(type)
         handle = DInputEffectHandle(self, effect_id, type)
         self._effect_handles.append(weakref.ref(handle, lambda x: self._effect_handles.remove(x)))
         return handle

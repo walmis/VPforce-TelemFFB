@@ -1172,6 +1172,16 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         return force_frame_setting_key(*ids)
 
     @classmethod
+    def _effect_limit_key_for(cls, device):
+        """The effect-limit setting key of a row's selected device, or
+        None when it is not a DirectInput device (or has no USB ids)."""
+        ids = cls._di_device_ids(device)
+        if ids is None:
+            return None
+        from telemffb.hw.ffb_dinput import effect_limit_setting_key
+        return effect_limit_setting_key(*ids)
+
+    @classmethod
     def _axis_inversion_key_for(cls, device, role='joystick'):
         """The axis-inversion setting key of a row's selected device in
         ``role``, or None when it is not a DirectInput device (or has no
@@ -1187,19 +1197,25 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
                 else G.system_settings.get(key, default))
 
     def _refresh_force_frames(self):
-        """Show each DirectInput device row's stored force frame and axis
-        inversion (or the pending ones from an earlier change this
-        session); hide the controls on every other row."""
-        from telemffb.hw.ffb_dinput import resolve_axis_inversion, resolve_force_frame
+        """Show each DirectInput device row's stored force frame, axis
+        inversion and effect limit (or the pending ones from an earlier
+        change this session); hide the controls on every other row."""
+        from telemffb.hw.ffb_dinput import (resolve_axis_inversion, resolve_effect_limit,
+                                            resolve_force_frame)
         for row in self._device_rows():
             device = row.selector.currentData()
             key = self._force_frame_key_for(device)
             if key is None:
                 row.show_force_frame(None)
                 row.show_axis_inversion(None)
+                row.show_effect_limit(None)
                 continue
             # None when nothing is stored (a known device then shows its
-            # default); '' is an explicit standard
+            # default); '' is an explicit standard or no limit
+            limit, _ = resolve_effect_limit(
+                self._pending_or_stored(self._effect_limit_key_for(device), None),
+                getattr(device, 'vendor_id', 0), getattr(device, 'product_id', 0))
+            row.show_effect_limit(limit or 0)
             frame, _ = resolve_force_frame(self._pending_or_stored(key, None),
                                            getattr(device, 'vendor_id', 0),
                                            getattr(device, 'product_id', 0))
@@ -1471,6 +1487,20 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
             if key is None:
                 continue
             self._pending_devpaths[key] = ForceFrame(*value).to_setting()
+
+    def _stage_effect_limits(self):
+        """Queue each shown row's effect limit under its device's key ('' for
+        no limit); a hidden row (not a DirectInput device) leaves the
+        stored value alone for the device that set it."""
+        from telemffb.hw.ffb_dinput import effect_limit_to_setting
+        for row in self._device_rows():
+            value = row.effect_limit_value()
+            if value is None:
+                continue
+            key = self._effect_limit_key_for(row.selector.currentData())
+            if key is None:
+                continue
+            self._pending_devpaths[key] = effect_limit_to_setting(value or None)
 
     def _stage_axis_inversions(self):
         """Queue each shown row's axis inversion under its device's key; a
@@ -3374,6 +3404,10 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         except Exception:
             logging.exception('Failed to record axis inversions')
         try:
+            self._stage_effect_limits()
+        except Exception:
+            logging.exception('Failed to record effect limits')
+        try:
             self._stage_display_names()
         except Exception:
             logging.exception('Failed to record display names')
@@ -3384,11 +3418,12 @@ class SystemSettingsDialog(QDialog, Ui_SystemDialog):
         except Exception:
             logging.exception('Failed to write pending devpath settings')
 
-        # a changed FFB axis map or force frame applies live: this
-        # instance re-resolves on its next poll tick, and every child is
-        # told to do the same (each re-reads its OWN settings, so an
-        # unchanged map is a no-op; the re-apply recreates the device's
-        # effects, since DirectInput fixes an effect's axes at creation)
+        # a changed FFB axis map, force frame or effect limit applies
+        # live: this instance re-resolves on its next poll tick, and
+        # every child is told to do the same (each re-reads its OWN
+        # settings, so an unchanged map is a no-op; the re-apply recreates
+        # the device's effects, since DirectInput fixes an effect's axes
+        # at creation)
         try:
             self._request_axis_map_reapply_everywhere()
         except Exception:

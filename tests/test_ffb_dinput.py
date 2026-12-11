@@ -3,7 +3,7 @@
 Runs DInputFFBDevice/DInputEffectHandle against FakeDIBridge, a pure-Python
 stand-in for the bridge DLL, verifying: effect lifecycle, unit conversions at
 the handle boundary, write coalescing, override-start downgrade, priority
-slot budgeting (tier-1 LRU eviction with invalidate-for-recreate), CP
+slot budgeting (ranked eviction with invalidate-for-recreate), CP
 emulation, and button/hat signal emission.
 """
 import logging
@@ -12,14 +12,16 @@ import time
 import pytest
 
 from telemffb.hw.ffb_dinput import (
-    DIB_ERR_ACQUISITION, DIB_ERR_DEVICE_FULL, DIB_ERR_GENERAL, DIB_OK,
+    DIB_ERR_ACQUISITION, DIB_ERR_DEVICE_FULL, DIB_ERR_DISCONNECTED,
+    DIB_ERR_GENERAL, DIB_OK,
     DINPUT_CAPABILITIES,
     DibDeviceState, DibEffectParams,
     DIDeviceInfo, DInputEffectHandle, DInputFFBDevice,
 )
 from telemffb.hw.ffb_rhino import (
-    EFFECT_CONSTANT, EFFECT_DETENT, EFFECT_SINE, EFFECT_SPRING,
-    EFFECT_SPRING_ADJUSTER, EFFECT_SQUARE,
+    EFFECT_CONSTANT, EFFECT_DAMPER, EFFECT_DETENT, EFFECT_FRICTION,
+    EFFECT_INERTIA, EFFECT_SINE, EFFECT_SPRING, EFFECT_SPRING_ADJUSTER,
+    EFFECT_SQUARE,
     FFBReport_SetCondition, FFBReport_SetEnvelope, HapticEffect,
 )
 
@@ -141,6 +143,14 @@ class FakeDIBridge:
         self.started.discard(effect)
         self.effects.pop(effect, None)
         return DIB_OK
+
+
+@pytest.fixture(autouse=True)
+def _fresh_session_caps(monkeypatch):
+    """Caps learned from a driver crash last the process: every test
+    starts without any."""
+    monkeypatch.setattr(DInputFFBDevice, '_session_effect_caps', {})
+    monkeypatch.setattr(DInputFFBDevice, '_session_cap_reported', set())
 
 
 @pytest.fixture
@@ -447,13 +457,14 @@ class TestSlotBudgeting:
         assert bool(square)            # newer cue survives
         assert bool(spring)            # force model never evicted
 
-    def test_no_periodic_to_evict_fails_cleanly(self, bridge):
+    def test_nothing_ranked_below_fails_cleanly(self, bridge):
         bridge.capacity = 2
         device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
         spring = device.create_effect(EFFECT_SPRING)
         constant = device.create_effect(EFFECT_CONSTANT)
         assert spring is not None and constant is not None
-        assert device.create_effect(EFFECT_SPRING) is None  # only tier 0 present
+        assert device.create_effect(EFFECT_CONSTANT) is None
+        assert bool(spring) and bool(constant)
 
     def test_a_refused_force_model_effect_is_an_error(self, bridge, caplog):
         """A refused force-model effect changes what the stick does, and
@@ -1951,3 +1962,388 @@ class TestLiveCalibrationDevice:
         assert len(self._effects_of_type(bridge, EFFECT_SPRING)) == 1
         assert len(self._effects_of_type(bridge, EFFECT_CONSTANT)) == 1
         assert bridge.started == set(bridge.effects)
+
+
+class CountingBridge(FakeDIBridge):
+    """Records every create the driver is asked for, and the most effects
+    it ever held at once."""
+
+    def __init__(self, capacity=64):
+        super().__init__(capacity=capacity)
+        self.create_calls = 0
+        self.most_held = 0
+
+    def effect_create(self, device, effect_type, params):
+        self.create_calls += 1
+        effect_id = super().effect_create(device, effect_type, params)
+        self.most_held = max(self.most_held, len(self.effects))
+        return effect_id
+
+
+class CrashingBridge(CountingBridge):
+    """A driver that crashes on a create past its pool instead of
+    answering full (the Brunner CLS-E MK II yoke's, on the 11th effect of
+    any type)."""
+
+    def effect_create(self, device, effect_type, params):
+        if len(self.effects) >= self.capacity:
+            self.create_calls += 1
+            raise OSError("exception: access violation writing 0x0000000000000008")
+        return super().effect_create(device, effect_type, params)
+
+
+class FaultReportingBridge(CountingBridge):
+    """The same driver behind a bridge that catches the crash itself (as
+    DirectLink does): the create answers DIB_ERR_DISCONNECTED with a
+    driver-fault text, and every later create on the device is refused
+    the same way until it is released."""
+
+    FAULT = ("driver fault 0xC0000005 in pid.dll+0x35C6 during CreateEffect "
+             "(data address 0x283BEE10F0) - the device must be released and "
+             "re-opened")
+
+    def __init__(self, capacity=64):
+        super().__init__(capacity=capacity)
+        self.faulted = False
+        self.error = "fake bridge error detail"
+
+    def last_error(self):
+        return self.error
+
+    def release(self, device):
+        super().release(device)
+        self.faulted = False
+
+    def effect_create(self, device, effect_type, params):
+        if self.faulted or len(self.effects) >= self.capacity:
+            self.create_calls += 1
+            self.faulted = True
+            self.error = self.FAULT
+            return DIB_ERR_DISCONNECTED
+        return super().effect_create(device, effect_type, params)
+
+
+def _live(effects):
+    return [e for e in effects if bool(e)]
+
+
+class TestRankedEviction:
+    """A full pool frees a slot by rank: spring > damper > friction >
+    constant > inertia > periodic.  An effect evicts only effects ranked
+    strictly below it (a periodic also a stopped periodic); among those, a
+    stopped one goes first, then the lowest rank, then the least recently
+    started."""
+
+    def _device(self, capacity):
+        bridge = FakeDIBridge(capacity=capacity)
+        return bridge, DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+
+    def test_a_stopped_effect_goes_before_a_playing_one_whatever_its_rank(self):
+        _, device = self._device(3)
+        constant = device.create_effect(EFFECT_CONSTANT).start()
+        sine = device.create_effect(EFFECT_SINE).start()
+        damper = device.create_effect(EFFECT_DAMPER)      # never started
+        spring = device.create_effect(EFFECT_SPRING)
+        assert spring is not None
+        assert not bool(damper)
+        assert bool(constant) and bool(sine)
+
+    def test_then_the_lowest_rank(self):
+        _, device = self._device(3)
+        damper = device.create_effect(EFFECT_DAMPER)
+        damper.setCondition(make_condition(positiveCoefficient=1000))
+        damper.start()
+        constant = device.create_effect(EFFECT_CONSTANT).start()
+        inertia = device.create_effect(EFFECT_INERTIA)
+        inertia.setCondition(make_condition(positiveCoefficient=1000))
+        inertia.start()
+        assert device.create_effect(EFFECT_SPRING) is not None
+        assert not bool(inertia)
+        assert bool(damper) and bool(constant)
+
+    def test_then_the_least_recently_started(self):
+        _, device = self._device(3)
+        older = device.create_effect(EFFECT_SINE)
+        newer = device.create_effect(EFFECT_SQUARE)
+        friction = device.create_effect(EFFECT_FRICTION)
+        friction.setCondition(make_condition(positiveCoefficient=1000))
+        friction.start()
+        older.start()
+        newer.start()
+        assert device.create_effect(EFFECT_SPRING) is not None
+        assert not bool(older)
+        assert bool(newer) and bool(friction)
+
+    def test_a_spring_never_evicts_a_spring(self, caplog):
+        bridge, device = self._device(2)
+        springs = [device.create_effect(EFFECT_SPRING) for _ in range(2)]
+        with caplog.at_level(logging.WARNING):
+            assert device.create_effect(EFFECT_SPRING) is None
+        assert len(_live(springs)) == 2
+        assert logging.ERROR in [r.levelno for r in caplog.records]
+
+    def test_a_periodic_may_evict_a_stopped_periodic_but_nothing_above_it(self):
+        _, device = self._device(3)
+        older = device.create_effect(EFFECT_SINE).start()
+        newer = device.create_effect(EFFECT_SQUARE).start()
+        inertia = device.create_effect(EFFECT_INERTIA)    # stopped, but ranked above
+        older.stop()
+        assert device.create_effect(EFFECT_SINE) is not None
+        assert not bool(older)
+        assert bool(newer) and bool(inertia)
+
+        _, device = self._device(2)
+        constant = device.create_effect(EFFECT_CONSTANT)
+        inertia = device.create_effect(EFFECT_INERTIA)
+        assert device.create_effect(EFFECT_SINE) is None
+        assert bool(constant) and bool(inertia)
+
+    def test_a_periodic_never_evicts_a_playing_periodic(self):
+        _, device = self._device(2)
+        cues = [device.create_effect(EFFECT_SINE).start() for _ in range(2)]
+        assert device.create_effect(EFFECT_SINE) is None
+        assert len(_live(cues)) == 2
+
+    def test_playing_periodics_do_not_evict_each_other_every_frame(self):
+        """Each frame every cue re-creates if it was evicted and starts:
+        the pool settles instead of cycling."""
+        bridge = CountingBridge(capacity=2)
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        spring = device.create_effect(EFFECT_SPRING)
+        cues = [None, None, None]
+        first = None
+        for _ in range(20):
+            for i, cue in enumerate(cues):
+                if not cue:
+                    cue = cues[i] = device.create_effect(EFFECT_SINE)
+                if cue:
+                    cue.start()
+            first = first or (cues[0], cues[0].effect_id)
+        assert bool(spring)
+        assert _live(cues) == [first[0]]
+        assert first[0].effect_id == first[1]
+
+    def test_a_refusal_is_reported_once_until_that_type_is_created(self, caplog):
+        def reports():
+            return len([r for r in caplog.records if r.levelno >= logging.WARNING])
+
+        _, device = self._device(1)
+        cue = device.create_effect(EFFECT_SINE).start()
+        with caplog.at_level(logging.WARNING):
+            for _ in range(5):
+                assert device.create_effect(EFFECT_SQUARE) is None
+            assert reports() == 1
+            cue.stop()
+            square = device.create_effect(EFFECT_SQUARE)
+            assert square is not None
+            square.start()
+            assert device.create_effect(EFFECT_SQUARE) is None
+            assert reports() == 2
+
+
+class TestEffectLimit:
+    """An opt-in per-device limit (System Settings, by VID:PID): the
+    driver is never asked for an effect past it, and a create at the
+    limit takes the full-pool path.  No limit stored: unchanged."""
+
+    KEY = 'dinput_effect_limit_1234_5678'       # the fake bridge's device
+
+    def _open(self, monkeypatch, limit, bridge=None):
+        import telemffb.globals as G
+
+        class S(dict):
+            def get(self, name, default=None, instance=None):
+                return dict.get(self, name, default)
+        settings = S({self.KEY: limit} if limit is not None else {})
+        monkeypatch.setattr(G, 'system_settings', settings, raising=False)
+        bridge = bridge or CountingBridge()
+        device = DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+        return bridge, device, settings
+
+    def test_the_bridge_is_never_asked_past_the_limit(self, monkeypatch):
+        bridge, device, _ = self._open(monkeypatch, '4')
+        cues = [device.create_effect(EFFECT_SINE).start() for _ in range(4)]
+        assert bridge.create_calls == 4
+        spring = device.create_effect(EFFECT_SPRING)
+        assert spring is not None
+        assert not bool(cues[0])                 # the least recently started cue
+        assert bridge.most_held == 4
+
+        springs = [spring] + [device.create_effect(EFFECT_SPRING) for _ in range(3)]
+        assert len(_live(springs)) == 4
+        calls = bridge.create_calls
+        assert device.create_effect(EFFECT_SPRING) is None
+        assert bridge.create_calls == calls       # refused without asking
+        assert bridge.most_held == 4
+
+    def test_a_refusal_at_the_limit_is_no_error(self, monkeypatch, caplog):
+        _, device, _ = self._open(monkeypatch, '4')
+        springs = [device.create_effect(EFFECT_SPRING) for _ in range(4)]
+        with caplog.at_level(logging.WARNING):
+            assert device.create_effect(EFFECT_SPRING) is None
+        levels = [r.levelno for r in caplog.records if r.levelno >= logging.WARNING]
+        assert levels == [logging.WARNING]
+        assert len(_live(springs)) == 4
+
+    def test_a_known_device_is_limited_unless_its_setting_says_otherwise(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_EFFECT_LIMITS, (0x1234, 0x5678), 4)
+        bridge, device, _ = self._open(monkeypatch, None)
+        assert device.effect_limit == 4
+        springs = [device.create_effect(EFFECT_SPRING) for _ in range(5)]
+        assert len(_live(springs)) == 4
+        assert bridge.most_held == 4
+        for stored, expected in (('', None), ('6', 6)):
+            _, device, _ = self._open(monkeypatch, stored)
+            assert device.effect_limit == expected
+
+    def test_no_limit_is_unchanged(self, monkeypatch):
+        for stored in (None, '', '0'):
+            bridge, device, _ = self._open(monkeypatch, stored)
+            effects = [device.create_effect(EFFECT_SINE) for _ in range(12)]
+            assert len(_live(effects)) == 12
+            assert bridge.create_calls == 12
+            assert device.effect_limit is None
+
+    def test_a_saved_limit_applies_on_the_next_tick(self, monkeypatch):
+        bridge, device, settings = self._open(monkeypatch, '')
+        effects = [device.create_effect(EFFECT_SINE).start() for _ in range(6)]
+        settings[self.KEY] = '4'
+        device.request_axis_map_reapply()
+        device.timerEvent(None)
+        spring = device.create_effect(EFFECT_SPRING)
+        assert spring is not None
+        assert device._live_effect_count() == 4
+        assert len(_live(effects)) == 3
+
+    def test_a_create_crash_while_capped_never_happens(self, monkeypatch):
+        """The Brunner yoke with the limit set to its pool: the 11th
+        effect evicts instead of crashing the driver."""
+        bridge, device, _ = self._open(monkeypatch, '10',
+                                       bridge=CrashingBridge(capacity=10))
+        cues = [device.create_effect(EFFECT_SINE).start() for _ in range(10)]
+        assert device.create_effect(EFFECT_SPRING) is not None
+        assert len(_live(cues)) == 9
+        assert not device._native_fault
+
+
+class TestCrashCap:
+    """A driver that crashes on a create instead of answering full caps
+    the device, for the rest of the session, at the effects it held:
+    the ranked eviction then takes over from the crash."""
+
+    def _open(self, bridge):
+        return DInputFFBDevice("{FAKE-GUID}", bridge=bridge, poll_interval_ms=0)
+
+    @pytest.mark.parametrize("bridge_cls", [CrashingBridge, FaultReportingBridge])
+    def test_the_crash_caps_the_device_and_the_next_effect_evicts(self, bridge_cls, caplog):
+        bridge = bridge_cls(capacity=10)
+        device = self._open(bridge)
+        cues = [device.create_effect(EFFECT_SINE).start() for _ in range(10)]
+        with caplog.at_level(logging.WARNING):
+            assert device.create_effect(EFFECT_SPRING) is None
+        assert device.effect_limit == 10
+        assert device._reconnect_requested
+        assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+        # the re-open: the driver's effects are gone, the cap stays
+        bridge.release(1)
+        device._try_reconnect()
+        assert device.effect_limit == 10
+        cues = [device.create_effect(EFFECT_SINE).start() for _ in range(10)]
+        calls = bridge.create_calls
+        assert device.create_effect(EFFECT_SPRING) is not None
+        assert bridge.create_calls == calls + 1   # one create, after an eviction
+        assert len(_live(cues)) == 9
+        assert not device._native_fault
+
+    @pytest.mark.parametrize("bridge_cls", [CrashingBridge, FaultReportingBridge])
+    def test_the_cap_outlives_the_device_object(self, bridge_cls):
+        bridge = bridge_cls(capacity=10)
+        device = self._open(bridge)
+        cues = [device.create_effect(EFFECT_SINE) for _ in range(10)]
+        assert device.create_effect(EFFECT_SPRING) is None
+        assert len(cues) == 10
+        bridge.release(1)
+        assert self._open(bridge).effect_limit == 10
+
+    @pytest.mark.parametrize("bridge_cls", [CrashingBridge, FaultReportingBridge])
+    def test_one_error_per_device_per_session(self, bridge_cls, caplog):
+        """A second crash lowers the cap without a second cap report: the
+        native fault's own re-open report is its only ERROR."""
+        def errors():
+            return len([r for r in caplog.records if r.levelno >= logging.ERROR])
+
+        bridge = bridge_cls(capacity=10)
+        device = self._open(bridge)
+        cues = [device.create_effect(EFFECT_SINE) for _ in range(10)]
+        assert len(cues) == 10
+        with caplog.at_level(logging.WARNING):
+            device.create_effect(EFFECT_SPRING)
+            assert errors() == 1
+            bridge.release(1)
+            device._try_reconnect()
+            bridge.capacity = 8              # a lower pool crashes again
+            held = [device.create_effect(EFFECT_SINE) for _ in range(9)]
+            assert errors() == 2
+        assert device.effect_limit == 8
+        assert len(_live(held)) == 0           # the crash dropped them all
+
+    @pytest.mark.parametrize("bridge_cls", [CrashingBridge, FaultReportingBridge])
+    def test_a_crash_below_the_minimum_sets_no_cap(self, bridge_cls):
+        """Too few effects for a pool size: the device's slots were taken
+        from outside."""
+        for capacity in (0, 3):
+            bridge = bridge_cls(capacity=capacity)
+            device = self._open(bridge)
+            held = [device.create_effect(EFFECT_SINE) for _ in range(capacity)]
+            assert device.create_effect(EFFECT_SPRING) is None
+            assert len(held) == capacity
+            assert device.effect_limit is None
+            assert device._native_fault
+
+    def test_a_disconnect_without_a_driver_fault_is_no_crash(self):
+        bridge = CountingBridge(capacity=64)
+        device = self._open(bridge)
+        held = [device.create_effect(EFFECT_SINE) for _ in range(10)]
+        bridge.create_error = DIB_ERR_DISCONNECTED
+        assert device.create_effect(EFFECT_SPRING) is None
+        assert device.effect_limit is None
+        assert len(_live(held)) == 10
+        assert not device._native_fault
+
+    def test_a_device_that_answers_full_is_not_capped(self):
+        bridge = CountingBridge(capacity=10)
+        device = self._open(bridge)
+        springs = [device.create_effect(EFFECT_SPRING) for _ in range(10)]
+        assert len(_live(springs)) == 10
+        assert device.create_effect(EFFECT_SPRING) is None
+        assert device.effect_limit is None
+        assert not device._native_fault
+
+
+class TestEffectLimitSetting:
+    def test_resolve(self, monkeypatch):
+        from telemffb.hw import ffb_dinput
+        monkeypatch.setitem(ffb_dinput.KNOWN_EFFECT_LIMITS, (0x1234, 0x5678), 10)
+        resolve = ffb_dinput.resolve_effect_limit
+        assert resolve(None, 0x1234, 0x5678) == (10, True)
+        assert resolve('', 0x1234, 0x5678) == (None, False)
+        assert resolve('12', 0x1234, 0x5678) == (12, False)
+        assert resolve(None, 0x1111, 0x2222) == (None, False)
+
+    def test_round_trip(self):
+        from telemffb.hw.ffb_dinput import (effect_limit_setting_key,
+                                            effect_limit_to_setting,
+                                            parse_effect_limit)
+        assert effect_limit_setting_key(0x25BB, 0x00D4) == 'dinput_effect_limit_25BB_00D4'
+        for limit in (4, 10, 64):
+            assert parse_effect_limit(effect_limit_to_setting(limit)) == limit
+        assert effect_limit_to_setting(None) == ''
+        assert effect_limit_to_setting(0) == ''
+        for stored in (None, '', '0', 'nonsense', 0):
+            assert parse_effect_limit(stored) is None
+        assert parse_effect_limit('2') == 4
+        assert parse_effect_limit('100') == 64
+        assert parse_effect_limit(10) == 10
+        assert parse_effect_limit('10.0') == 10
