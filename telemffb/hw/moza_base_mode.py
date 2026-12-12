@@ -36,6 +36,13 @@ re-creates TelemFFB's effects, the held ones included, since a switch drops
 every effect on the base.  At exit a base in Force Sensing goes back to
 DirectInput.
 
+An aircraft in Force Sensing can override the base's own Force Sensing
+settings (force limit, force dead zone and travel limit per axis, and the
+out-of-range vibration; :func:`force_sensing_base_settings`).  The base's
+value of each is read before TelemFFB first writes it, and written back when
+an aircraft that does not override it loads, when the base leaves Force
+Sensing, and at exit.
+
 Debug: the registry value ``mozaSimulateForceSensing`` = 1 under
 ``HKCU/SOFTWARE/VPForce/TelemFFB`` offers the spring mode on a MOZA base
 without Force Sensing and pretends its mode switches; the FFB source and the
@@ -83,6 +90,33 @@ SIMULATE_REGISTRY_VALUE = 'mozaSimulateForceSensing'
 #: the ``<effecttype>`` of the settings whose effects a base in Force Sensing plays
 FORCE_SENSING_EFFECT_TYPES = ('periodic',)
 
+#: the base's Force Sensing settings an aircraft can override per axis:
+#: (override toggle, base parameter, pitch setting, roll setting,
+#: setting-to-base conversion, base range).  Pitch is the base's Y axis and
+#: roll its X axis; both directions of an axis get the same value.
+FORCE_SENSING_AXIS_SETTINGS = (
+    ('moza_fs_set_force_limit', 'Main_SteerForceSensingForceLimit',
+     'moza_fs_pitch_force_limit', 'moza_fs_roll_force_limit', lambda v: round(float(v) * 100), (1, 100)),
+    ('moza_fs_set_force_deadzone', 'Main_SteerForceSensingForceDeadzone',
+     'moza_fs_pitch_force_deadzone', 'moza_fs_roll_force_deadzone', lambda v: round(float(v) * 100), (0, 100)),
+    # MOZA Cockpit shows 0 to 20 for the base's -10 to 10
+    ('moza_fs_set_travel_limit', 'Main_SteerForceSensingTravelLimit',
+     'moza_fs_pitch_travel_limit', 'moza_fs_roll_travel_limit', lambda v: round(float(v)) - 10, (-10, 10)),
+)
+VIBRATION_TOGGLE = 'moza_fs_set_vibration'
+VIBRATION_SETTING = 'moza_fs_out_of_range_vibration'
+PARAM_VIBRATION = 'Main_SteerForceSensingVibrationEnable'
+#: the aircraft settings that decide what the base is set to
+BASE_MODE_SETTINGS = frozenset(
+    ['spring_mode', VIBRATION_TOGGLE, VIBRATION_SETTING]
+    + [name for toggle, _, pitch, roll, _, _ in FORCE_SENSING_AXIS_SETTINGS for name in (toggle, pitch, roll)])
+
+
+def _is_true(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == 'true'
+    return bool(value)
+
 
 def simulate_force_sensing_requested() -> bool:
     """Whether the debug registry value asks for simulated Force Sensing."""
@@ -110,6 +144,35 @@ def force_sensing_overrides(params: dict) -> dict:
         return params
     logging.info("MOZA base in Force Sensing: Trim Following is off for this aircraft")
     return {**params, 'trim_following': False}
+
+
+def force_sensing_base_settings(params: dict) -> dict:
+    """The base parameters an aircraft's settings override in Force Sensing,
+    name to base value; empty unless its spring mode is 'MOZA Force Sensing'.
+    A value outside the base's range is clamped to it."""
+    if not force_sensing_selected(params):
+        return {}
+    values = {}
+    for toggle, parameter, pitch, roll, convert, (low, high) in FORCE_SENSING_AXIS_SETTINGS:
+        if not _is_true(params.get(toggle)):
+            continue
+        for axis, setting in (('Y', pitch), ('X', roll)):
+            try:
+                value = min(max(convert(params[setting]), low), high)
+            except (KeyError, TypeError, ValueError):
+                logging.warning(f"MOZA base: {setting} = {params.get(setting)!r} is not a number; not set")
+                continue
+            for side in ('Pos', 'Neg'):
+                values[f'{parameter}_{side}_{axis}'] = value
+    if _is_true(params.get(VIBRATION_TOGGLE)) and VIBRATION_SETTING in params:
+        values[PARAM_VIBRATION] = int(_is_true(params[VIBRATION_SETTING]))
+    return values
+
+
+def base_mode_settings_changed(changed: dict) -> bool:
+    """Whether changed aircraft settings (name to value) change what the base
+    is set to."""
+    return not BASE_MODE_SETTINGS.isdisjoint(changed)
 
 
 def force_sensing_hidden_settings(rows: list) -> set:
@@ -191,6 +254,8 @@ class MozaBaseModeController:
         # None while the probe has not answered
         self._supported: Optional[bool] = None
         self._desired: Optional[str] = None
+        # the base settings the loaded aircraft overrides in Force Sensing
+        self._desired_settings: dict = {}
         # the mode the base last confirmed; None after a (re)open
         self._confirmed: Optional[str] = None
         # worker-thread state
@@ -199,6 +264,13 @@ class MozaBaseModeController:
         self._handle = None
         self._param_ids: dict = {}
         self._channel = MozaEffectChannel()
+        # base setting -> (value type, value) the base had before TelemFFB
+        # first wrote it; kept until written back
+        self._originals: dict = {}
+        self._originals_product: Optional[int] = None
+        # base setting -> the value TelemFFB last confirmed on it this open
+        self._written: dict = {}
+        self._missing_settings: set = set()
 
     # ---- called from the device and the settings ----------------------------
 
@@ -226,15 +298,18 @@ class MozaBaseModeController:
             return (device is not None and device is HapticEffect.device
                     and self._supported is not False)
 
-    def request_mode(self, mode: str):
+    def request_mode(self, mode: str, base_settings: Optional[dict] = None):
         """The base mode the loaded aircraft asks for (``DINPUT`` or
-        ``FORCE_SENSING``), applied once a MOZA base is probed."""
+        ``FORCE_SENSING``), and in Force Sensing the base settings it
+        overrides (see :func:`force_sensing_base_settings`), applied once a
+        MOZA base is probed."""
         mode = getattr(mode, 'name', mode)
         if mode not in FORCE_MODE_VALUE:
             logging.warning(f"MOZA base mode {mode!r} is not a known mode; ignored")
             return
         with self._lock:
             self._desired = mode
+            self._desired_settings = dict(base_settings or {}) if mode == FORCE_SENSING else {}
             moza_seen = self._device_ref is not None
         if moza_seen:
             self._submit(self._apply)
@@ -254,14 +329,15 @@ class MozaBaseModeController:
 
     def shutdown(self):
         with self._lock:
-            restore = self._confirmed == FORCE_SENSING and not self._stopping
+            restore = (self._confirmed == FORCE_SENSING or bool(self._originals)) and not self._stopping
             self._exiting = True
             if restore:
                 self._desired = DINPUT
+                self._desired_settings = {}
         if restore:
             self._submit(self._apply)
             if not self.wait_idle(EXIT_RESTORE_TIMEOUT_S):
-                logging.warning("MOZA base: return to DirectInput at exit not confirmed")
+                logging.warning("MOZA base: return to DirectInput and its own settings at exit not confirmed")
         with self._lock:
             self._stopping = True
             self._lock.notify_all()
@@ -341,6 +417,12 @@ class MozaBaseModeController:
             self._sdk.close(self._handle)
             self._handle = None
             self._param_ids = {}
+        # a re-opened base may have been power-cycled: its settings are read
+        # again before the next write
+        self._written = {}
+        if product_id != self._originals_product:
+            self._originals = {}
+            self._originals_product = product_id
         if self._sdk is None:
             if self._sdk_failed:
                 return False
@@ -375,10 +457,17 @@ class MozaBaseModeController:
     def _apply(self):
         with self._lock:
             mode = self._desired
+            settings = dict(self._desired_settings)
             ready = self._supported and self._handle is not None
-            if not ready or mode is None or mode == self._confirmed:
+            if not ready or mode is None:
                 return
             exiting = self._exiting
+            switch = mode != self._confirmed
+        self._apply_base_settings(settings)
+        if switch:
+            self._apply_mode(mode, exiting)
+
+    def _apply_mode(self, mode, exiting):
         if mode == DINPUT:
             self._channel.close()
         switched = self._switch_mode(mode)
@@ -431,6 +520,48 @@ class MozaBaseModeController:
                 if self._stopping:
                     return False
                 self._lock.wait(CONFIRM_INTERVAL_S)
+        return False
+
+    def _apply_base_settings(self, settings: dict):
+        """Write the base settings the aircraft overrides, and write back the
+        base's own value of each one it no longer overrides."""
+        for name in sorted(set(settings) | set(self._originals)):
+            parameter_id = self._param_id(name)
+            if parameter_id is None:
+                if name not in self._missing_settings:
+                    self._missing_settings.add(name)
+                    logging.info(f"MOZA base has no setting {name}; not overridden")
+                continue
+            if name not in settings:
+                value_type, original = self._originals[name]
+                if self._set_param(name, parameter_id, value_type, original):
+                    logging.info(f"MOZA base: {name} back to its own value {original}")
+                    del self._originals[name]
+                    self._written.pop(name, None)
+                continue
+            target = settings[name]
+            if self._written.get(name) == target:
+                continue
+            if name not in self._originals:
+                current = self._sdk.read(self._handle, parameter_id)
+                if current is None:
+                    logging.warning(f"MOZA base: {name} not reported; not overridden")
+                    continue
+                self._originals[name] = current
+            if self._set_param(name, parameter_id, self._originals[name][0], target):
+                logging.info(f"MOZA base: {name} set to {target}")
+                self._written[name] = target
+
+    def _set_param(self, name, parameter_id, value_type, target) -> bool:
+        """Write ``target`` unless the base already has it; whether the base
+        confirmed it."""
+        current = self._sdk.read(self._handle, parameter_id)
+        if current is not None and current[1] == target:
+            return True
+        rc = self._sdk.write(self._handle, parameter_id, value_type, target)
+        if self._confirm(parameter_id, target):
+            return True
+        logging.warning(f"MOZA base: {name} = {target} not confirmed (write result {rc})")
         return False
 
     def _set_source(self, target, keep=()):

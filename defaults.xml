@@ -1097,6 +1097,234 @@
 		<name>tap_effect_friction_gain</name>
 	</defaults>
 	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.2</order>
+		<datatype>group</datatype>
+		<name>moza_fs_group</name>
+		<displayname>MOZA Force Sensing Settings</displayname>
+		<prereq>spring_mode.FORCE_SENSING</prereq>
+		<info>Settings of the MOZA base's Force Sensing Mode, overridden while this aircraft is loaded. A setting whose override is disabled keeps the value set in MOZA Cockpit. TelemFFB puts back the base's own value when an aircraft that does not override it loads, and at exit.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>true</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.22</order>
+		<datatype>bool</datatype>
+		<name>moza_fs_set_force_limit</name>
+		<displayname>Override Force Limit</displayname>
+		<prereq>moza_fs_group</prereq>
+		<info>Override the base's Force Sensing force limit (1 to 100%) for this aircraft. A setting whose override is disabled keeps the value set in MOZA Cockpit. TelemFFB puts back the base's own value when an aircraft that does not override it loads, and at exit.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>false</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.222</order>
+		<datatype>float</datatype>
+		<name>moza_fs_pitch_force_limit</name>
+		<displayname>Pitch Force Limit</displayname>
+		<prereq>moza_fs_set_force_limit</prereq>
+		<info>Force limit of the pitch (fore and aft) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>1,100</validvalues>
+		<value>1.0</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.223</order>
+		<datatype>float</datatype>
+		<name>moza_fs_roll_force_limit</name>
+		<displayname>Roll Force Limit</displayname>
+		<prereq>moza_fs_set_force_limit</prereq>
+		<info>Force limit of the roll (left and right) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>1,100</validvalues>
+		<value>1.0</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.24</order>
+		<datatype>bool</datatype>
+		<name>moza_fs_set_force_deadzone</name>
+		<displayname>Override Force Dead Zone</displayname>
+		<prereq>moza_fs_group</prereq>
+		<info>Override the base's Force Sensing force dead zone (0 to 100%) for this aircraft. A setting whose override is disabled keeps the value set in MOZA Cockpit. TelemFFB puts back the base's own value when an aircraft that does not override it loads, and at exit.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>false</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.242</order>
+		<datatype>float</datatype>
+		<name>moza_fs_pitch_force_deadzone</name>
+		<displayname>Pitch Force Dead Zone</displayname>
+		<prereq>moza_fs_set_force_deadzone</prereq>
+		<info>Force dead zone of the pitch (fore and aft) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>0,100</validvalues>
+		<value>0.0</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.243</order>
+		<datatype>float</datatype>
+		<name>moza_fs_roll_force_deadzone</name>
+		<displayname>Roll Force Dead Zone</displayname>
+		<prereq>moza_fs_set_force_deadzone</prereq>
+		<info>Force dead zone of the roll (left and right) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>0,100</validvalues>
+		<value>0.0</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.26</order>
+		<datatype>bool</datatype>
+		<name>moza_fs_set_travel_limit</name>
+		<displayname>Override Travel Limit</displayname>
+		<prereq>moza_fs_group</prereq>
+		<info>Override the base's Force Sensing travel limit (0 to 20, as MOZA Cockpit shows it) for this aircraft. A setting whose override is disabled keeps the value set in MOZA Cockpit. TelemFFB puts back the base's own value when an aircraft that does not override it loads, and at exit.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>false</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.262</order>
+		<datatype>d_int</datatype>
+		<name>moza_fs_pitch_travel_limit</name>
+		<displayname>Pitch Travel Limit</displayname>
+		<prereq>moza_fs_set_travel_limit</prereq>
+		<info>Travel limit of the pitch (fore and aft) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>0,20</validvalues>
+		<value>10</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.263</order>
+		<datatype>d_int</datatype>
+		<name>moza_fs_roll_travel_limit</name>
+		<displayname>Roll Travel Limit</displayname>
+		<prereq>moza_fs_set_travel_limit</prereq>
+		<info>Travel limit of the roll (left and right) axis, in both directions.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<sliderfactor>1</sliderfactor>
+		<validvalues>0,20</validvalues>
+		<value>10</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.28</order>
+		<datatype>bool</datatype>
+		<name>moza_fs_set_vibration</name>
+		<displayname>Override Out-of-Range Vibration</displayname>
+		<prereq>moza_fs_group</prereq>
+		<info>Override whether the base vibrates when pushed past its range in Force Sensing Mode, for this aircraft. A setting whose override is disabled keeps the value set in MOZA Cockpit. TelemFFB puts back the base's own value when an aircraft that does not override it loads, and at exit.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>false</value>
+	</defaults>
+	<defaults>
+		<grouping>Spring Mode</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>860.282</order>
+		<datatype>bool</datatype>
+		<name>moza_fs_out_of_range_vibration</name>
+		<displayname>Out-of-Range Vibration</displayname>
+		<prereq>moza_fs_set_vibration</prereq>
+		<info>Whether the base vibrates when pushed past its range in Force Sensing Mode.</info>
+		<DCS>true</DCS>
+		<BMS>true</BMS>
+		<IL2>true</IL2>
+		<IL2K>true</IL2K>
+		<MSFS>true</MSFS>
+		<XPLANE>true</XPLANE>
+		<joystick>true</joystick>
+		<value>true</value>
+	</defaults>
+	<defaults>
 		<effecttype>spring</effecttype>
 		<grouping>Spring Override</grouping>
 		<parentgroup>basic</parentgroup>
@@ -16093,6 +16321,83 @@
 		<sim>BMS</sim>
 		<device>pedals</device>
 	</models>
+	<models>
+		<name>moza_fs_set_force_limit</name>
+		<model>F-16.*</model>
+		<value>true</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_force_limit</name>
+		<model>F-16.*</model>
+		<value>0.6</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_force_limit</name>
+		<model>F-16.*</model>
+		<value>0.48</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_force_deadzone</name>
+		<model>F-16.*</model>
+		<value>true</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_force_deadzone</name>
+		<model>F-16.*</model>
+		<value>0.0</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_force_deadzone</name>
+		<model>F-16.*</model>
+		<value>0.0</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_travel_limit</name>
+		<model>F-16.*</model>
+		<value>true</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_travel_limit</name>
+		<model>F-16.*</model>
+		<value>10</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_travel_limit</name>
+		<model>F-16.*</model>
+		<value>10</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_vibration</name>
+		<model>F-16.*</model>
+		<value>true</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_out_of_range_vibration</name>
+		<model>F-16.*</model>
+		<value>false</value>
+		<sim>BMS</sim>
+		<device>joystick</device>
+	</models>
 <models>
 		<name>type</name>
 		<model>A-10A.*</model>
@@ -16705,6 +17010,83 @@
 		<unit>kt</unit>
 		<sim>DCS</sim>
 		<device>pedals</device>
+	</models>
+	<models>
+		<name>moza_fs_set_force_limit</name>
+		<model>F-16C_50</model>
+		<value>true</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_force_limit</name>
+		<model>F-16C_50</model>
+		<value>0.6</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_force_limit</name>
+		<model>F-16C_50</model>
+		<value>0.48</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_force_deadzone</name>
+		<model>F-16C_50</model>
+		<value>true</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_force_deadzone</name>
+		<model>F-16C_50</model>
+		<value>0.0</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_force_deadzone</name>
+		<model>F-16C_50</model>
+		<value>0.0</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_travel_limit</name>
+		<model>F-16C_50</model>
+		<value>true</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_pitch_travel_limit</name>
+		<model>F-16C_50</model>
+		<value>10</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_roll_travel_limit</name>
+		<model>F-16C_50</model>
+		<value>10</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_set_vibration</name>
+		<model>F-16C_50</model>
+		<value>true</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>moza_fs_out_of_range_vibration</name>
+		<model>F-16C_50</model>
+		<value>false</value>
+		<sim>DCS</sim>
+		<device>joystick</device>
 	</models>
 	<models>
 		<name>afterburner_effect_enabled</name>

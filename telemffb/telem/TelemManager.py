@@ -38,6 +38,7 @@ import telemffb.xmlutils as xmlutils
 from telemffb import match_history
 from telemffb.hw.ffb_rhino import HapticEffect
 from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MozaBaseModeController,
+                                        base_mode_settings_changed, force_sensing_base_settings,
                                         force_sensing_overrides, force_sensing_selected)
 from telemffb.sim import aircrafts_dcs, aircrafts_il2, aircrafts_msfs_xp
 from telemffb.sim.BaseTelemetryData import BaseTelemetryData
@@ -980,13 +981,13 @@ class TelemManager(QObject, threading.Thread):
     @staticmethod
     def _handle_base_mode(params):
         """Put a MOZA base with Force Sensing in the mode the aircraft's spring
-        mode asks for: Force Sensing for 'MOZA Force Sensing', DirectInput for
-        any other."""
+        mode asks for: Force Sensing for 'MOZA Force Sensing', with the base
+        settings the aircraft overrides, DirectInput for any other."""
         if 'spring_mode' not in params:
             return
         selected = force_sensing_selected(params)
         controller = MozaBaseModeController.instance()
-        controller.request_mode(FORCE_SENSING if selected else DINPUT)
+        controller.request_mode(FORCE_SENSING if selected else DINPUT, force_sensing_base_settings(params))
         if selected and not controller.offered():
             logging.warning("Spring mode is 'MOZA Force Sensing', but the device in use is not a "
                             "MOZA base with Force Sensing: TelemFFB renders no spring for it")
@@ -1168,7 +1169,8 @@ class TelemManager(QObject, threading.Thread):
             # the swap must not wait for the next aircraft change
             if 'joystick_device' in updated_params:
                 self._handle_device_selection(aircraft_name, params)
-            self._handle_base_mode(updated_params)
+            if base_mode_settings_changed(updated_params):
+                self._handle_base_mode(params)
 
             vpconf_pushed = self._handle_vpconf_setup(params)
             self._handle_command_runner(params)
