@@ -75,6 +75,7 @@ from telemffb.hw.ffb_rhino import (
     EFFECT_INERTIA, EFFECT_FRICTION, PERIODIC_EFFECTS, effect_names,
     FFBReport_SetCondition, FFBReport_SetEnvelope,
 )
+from telemffb.hw.moza_base_mode import MozaBaseModeController
 from telemffb.utils import clamp
 
 DIB_ABI_VERSION = 1
@@ -1624,6 +1625,15 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         self._timer_id = None
         if poll_interval_ms:
             self._timer_id = self.startTimer(poll_interval_ms)
+        self._note_opened()
+
+    def _note_opened(self):
+        """A MOZA base's mode is per aircraft, and a power-cycled base comes
+        back in its own: the controller probes and re-applies on every open."""
+        try:
+            MozaBaseModeController.instance().note_device_opened(self)
+        except Exception:
+            logging.exception("MOZA base mode: device open notice failed")
 
     #: what an untouched device runs: identity axes, uninverted
     _IDENTITY_MAP = (0, 1, False, False)
@@ -2082,6 +2092,28 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             if effect:
                 effect.invalidate()
 
+    def holds_effect(self, effect_type) -> bool:
+        """A MOZA base in Force Sensing plays periodic effects only, through
+        MOZA's SDK; every other effect is held until it is back in
+        DirectInput."""
+        return (effect_type not in PERIODIC_EFFECTS
+                and MozaBaseModeController.instance().effect_channel(self) is not None)
+
+    def drop_effects(self):
+        """Destroy every effect on DirectInput, which a MOZA base in Force
+        Sensing ignores.  Their owners re-create them on their next start:
+        periodics through the base's SDK channel, the rest once
+        holds_effect lets them."""
+        for ref in list(self._effect_handles):
+            effect = ref()
+            if effect and effect.effect_id:
+                try:
+                    self.bridge.effect_destroy(effect.effect_id)
+                except OSError:
+                    self._note_native_fault("effect_destroy")
+                    return
+                effect.invalidate()
+
     #: longest wait between rebuild attempts while the device stays blocked
     PRIORITY_RETRY_MAX_S = 30.0
 
@@ -2177,6 +2209,7 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
             self._native_fault = False
             logging.info("DirectInput device reconnected")
             self.deviceConnected.emit(True)
+            self._note_opened()
         except Exception as e:
             # The bridge's reason - a driver fault, a rest after one, an
             # unplugged device - is the diagnosis; it repeats every retry,
@@ -2322,6 +2355,10 @@ class DInputFFBDevice(ffb_backend.BaseFFBDevice):
         if self._handle is None:
             logging.warning("create_effect: device not connected")
             return None
+        if type in PERIODIC_EFFECTS:
+            moza_channel = MozaBaseModeController.instance().effect_channel(self)
+            if moza_channel is not None:
+                return moza_channel.create_effect(type)
 
         params = _default_params(type)
         while True:

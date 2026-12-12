@@ -1480,6 +1480,7 @@ class HapticEffect(Destroyable):
         self._start_fault_logged : bool = False
         # Lazy initialization state
         self._pending_create = None  # function for creating the effect (lazy initialization)
+        self._pending_type : Optional[int] = None  # the effect type _pending_create creates
         self._pending_conditions = {} # functions for setting condition (lazy initialization)
         self._pending_envelope : Optional[FFBReport_SetEnvelope] = None  # envelope to apply once on creation
         self._envelope_applied : bool = False  # track if envelope has been applied
@@ -1563,6 +1564,13 @@ class HapticEffect(Destroyable):
         logging.info(f"Successfully opened '{cls.device.info.product_string}' ({cls.device.info.vidpid()})")
 
         return cls.device
+
+    def _held(self) -> bool:
+        """Whether the device holds this uncreated effect back (see
+        ``BaseFFBDevice.holds_effect``).  Only a True answer holds, so a
+        stand-in device without the method creates as before."""
+        holds = getattr(self.device, 'holds_effect', None)
+        return holds is not None and holds(self._pending_type) is True
 
     def _ensure_effect_created(self):
         """Allocate the underlying effect on the device if it hasn't been yet.
@@ -1693,6 +1701,7 @@ class HapticEffect(Destroyable):
                 return True
 
             self._pending_create = create_and_setup
+            self._pending_type = effect_type
         else:
             # Effect already exists, update coefficients directly
             set_conditions()
@@ -1901,6 +1910,7 @@ class HapticEffect(Destroyable):
                 return True
 
             self._pending_create = create_and_setup
+            self._pending_type = EFFECT_DETENT
         else:
             # Effect already exists, update parameters directly
             set_conditions()
@@ -1951,6 +1961,7 @@ class HapticEffect(Destroyable):
                 return True
             
             self._pending_create = create_and_setup
+            self._pending_type = effect_type
         else:
             # Effect exists, update it directly
             self._send_periodic(frequency, magnitude, direction, duration, kwargs)
@@ -1990,6 +2001,7 @@ class HapticEffect(Destroyable):
                 return True
             
             self._pending_create = create_and_setup
+            self._pending_type = EFFECT_CONSTANT
         else:
             # Effect exists, update it directly
             self._send_constant(magnitude, direction, kwargs)
@@ -2082,7 +2094,8 @@ class HapticEffect(Destroyable):
         With a missing or disconnected device this is a silent no-op that
         keeps ``_pending_create`` intact, so the effect replays exactly
         when the device returns.  It never raises into the 60-120 Hz
-        telemetry path.
+        telemetry path.  An effect the device holds (see
+        ``BaseFFBDevice.holds_effect``) waits the same way, uncreated.
         """
         if not self.device_alive():
             if self._h_effect and self._h_effect.started:
@@ -2095,6 +2108,8 @@ class HapticEffect(Destroyable):
                     f"HapticEffect.start: device not connected, deferring effect {self.name!r} until recovery")
             return self
         self._defer_start_logged = False
+        if not self._h_effect and self._held():
+            return self
 
         # Ensure effect is created before starting
         try:
