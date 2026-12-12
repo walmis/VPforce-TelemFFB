@@ -185,6 +185,9 @@ class EffectPreviewController:
         # written by the master
         if xmlutils.refresh_if_changed():
             logging.info("Effect preview: settings re-read from disk")
+        # a MOZA base plays the preview in the previewed aircraft's mode
+        # (a child's form is not rebuilt when the master edits it)
+        TelemManager.follow_editor_base_mode(sim, model, cls, active_profile=self._editor_profile())
         try:
             aircraft = TelemManager.build_aircraft(sim, model, cls_name=cls,
                                                    active_profile=self._editor_profile())

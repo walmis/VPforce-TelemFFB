@@ -253,6 +253,10 @@ class MozaBaseModeController:
         self._product_id: Optional[int] = None
         # None while the probe has not answered
         self._supported: Optional[bool] = None
+        # (mode, base settings) the loaded aircraft asks for, and the one the
+        # offline settings editor asks for; the editor's wins while it is open
+        self._aircraft_request: Optional[tuple] = None
+        self._editor_request: Optional[tuple] = None
         self._desired: Optional[str] = None
         # the base settings the loaded aircraft overrides in Force Sensing
         self._desired_settings: dict = {}
@@ -303,13 +307,48 @@ class MozaBaseModeController:
         ``FORCE_SENSING``), and in Force Sensing the base settings it
         overrides (see :func:`force_sensing_base_settings`), applied once a
         MOZA base is probed."""
+        request = self._make_request(mode, base_settings)
+        if request is None:
+            return
+        with self._lock:
+            self._aircraft_request = request
+        self._follow_requests()
+
+    def request_editor_mode(self, mode: str, base_settings: Optional[dict] = None):
+        """As :meth:`request_mode`, for the aircraft the offline settings
+        editor shows: it wins over the loaded aircraft until
+        :meth:`release_editor_mode`, so the base can be felt in the mode
+        being edited, and the effect preview plays in it."""
+        request = self._make_request(mode, base_settings)
+        if request is None:
+            return
+        with self._lock:
+            self._editor_request = request
+        self._follow_requests()
+
+    def release_editor_mode(self):
+        """The offline settings editor closed: the base goes back to the mode
+        of the loaded aircraft, if one asked for a mode."""
+        with self._lock:
+            if self._editor_request is None:
+                return
+            self._editor_request = None
+        self._follow_requests()
+
+    @staticmethod
+    def _make_request(mode, base_settings) -> Optional[tuple]:
         mode = getattr(mode, 'name', mode)
         if mode not in FORCE_MODE_VALUE:
             logging.warning(f"MOZA base mode {mode!r} is not a known mode; ignored")
-            return
+            return None
+        return mode, (dict(base_settings or {}) if mode == FORCE_SENSING else {})
+
+    def _follow_requests(self):
         with self._lock:
-            self._desired = mode
-            self._desired_settings = dict(base_settings or {}) if mode == FORCE_SENSING else {}
+            request = self._editor_request or self._aircraft_request
+            if request is None:
+                return
+            self._desired, self._desired_settings = request[0], dict(request[1])
             moza_seen = self._device_ref is not None
         if moza_seen:
             self._submit(self._apply)
