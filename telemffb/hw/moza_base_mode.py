@@ -306,19 +306,22 @@ class MozaBaseModeController:
         """The base mode the loaded aircraft asks for (``DINPUT`` or
         ``FORCE_SENSING``), and in Force Sensing the base settings it
         overrides (see :func:`force_sensing_base_settings`), applied once a
-        MOZA base is probed."""
+        MOZA base is probed.  An aircraft loads only while telemetry
+        streams, so it ends any request of the offline settings editor."""
         request = self._make_request(mode, base_settings)
         if request is None:
             return
         with self._lock:
             self._aircraft_request = request
+            self._editor_request = None
         self._follow_requests()
 
     def request_editor_mode(self, mode: str, base_settings: Optional[dict] = None):
         """As :meth:`request_mode`, for the aircraft the offline settings
         editor shows: it wins over the loaded aircraft until
-        :meth:`release_editor_mode`, so the base can be felt in the mode
-        being edited, and the effect preview plays in it."""
+        :meth:`release_editor_mode` or until an aircraft loads, so the base
+        can be felt in the mode being edited, and the effect preview plays
+        in it."""
         request = self._make_request(mode, base_settings)
         if request is None:
             return
