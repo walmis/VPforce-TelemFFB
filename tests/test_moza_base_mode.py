@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import telemffb.globals as G
 from telemffb import utils
 from telemffb.hw import moza_base_mode, moza_effect_channel, moza_sdk
 from telemffb.hw.ffb_dinput import DInputEffectHandle, DInputFFBDevice
@@ -619,11 +620,20 @@ def test_an_aircraft_resolved_for_force_sensing_has_no_trim_following(monkeypatc
 class RecordingController:
     def __init__(self, offered=True):
         self.requested = []
+        self.editor_requested = []
+        self.releases = 0
         self._offered = offered
 
     def request_mode(self, mode, base_settings=None):
         self.requested.append(mode)
         self.base_settings = base_settings
+
+    def request_editor_mode(self, mode, base_settings=None):
+        self.editor_requested.append(mode)
+        self.base_settings = base_settings
+
+    def release_editor_mode(self):
+        self.releases += 1
 
     def offered(self):
         return self._offered
@@ -662,6 +672,113 @@ def test_force_sensing_without_a_base_for_it_is_a_warning(base_controller, caplo
     with caplog.at_level(logging.WARNING):
         TelemManager._handle_base_mode({'spring_mode': 'FORCE_SENSING'})
     assert any(r.levelno == logging.WARNING for r in caplog.records) is warned
+
+
+# ---- the offline settings editor sets the base mode -----------------------
+
+
+def test_the_editors_mode_wins_until_the_editor_closes(current_device):
+    sdk = FakeSdk([ab9(force_mode=0)])
+    controller, _ = in_mode(sdk, DINPUT, current_device)
+    controller.request_editor_mode(FORCE_SENSING, OVERRIDES)
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    assert base_values(sdk, OVERRIDES) == OVERRIDES
+    controller.request_mode(DINPUT)                 # the loaded aircraft, while editing
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    controller.release_editor_mode()
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+
+
+def test_the_editor_switches_the_base_both_ways(current_device):
+    sdk = FakeSdk([ab9(force_mode=0)])
+    controller = make(sdk)
+    device = FakeDevice(AB9)
+    opened(controller, device, current_device)
+    for mode, value in ((FORCE_SENSING, 1), (DINPUT, 0), (FORCE_SENSING, 1)):
+        controller.request_editor_mode(mode)
+        settle(controller)
+        assert sdk.bases[0][1][PARAM_FORCE_MODE] == value
+    assert device.recoveries == 1
+
+
+def test_closing_the_editor_with_no_aircraft_loaded_leaves_the_base(current_device):
+    sdk = FakeSdk([ab9(force_mode=0)])
+    controller = make(sdk)
+    opened(controller, FakeDevice(AB9), current_device)
+    controller.request_editor_mode(FORCE_SENSING)
+    settle(controller)
+    controller.release_editor_mode()
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+
+
+@pytest.fixture
+def edited_aircraft(monkeypatch):
+    from telemffb.telem import TelemManager
+    resolved = []
+
+    def resolve(sim, model, cls='', device_type=None, active_profile=None):
+        resolved.append((sim, model, cls, active_profile))
+        return aircraft(moza_fs_set_vibration=True, moza_fs_out_of_range_vibration=False), 'JetAircraft', model, None
+    monkeypatch.setattr(TelemManager, 'resolve_aircraft_config', resolve)
+    return resolved
+
+
+@pytest.mark.parametrize('offered, requested', [(True, [FORCE_SENSING]), (False, [])])
+def test_the_edited_aircraft_sets_the_base_mode(base_controller, edited_aircraft, offered, requested):
+    from telemffb.telem import TelemManager
+    controller = base_controller(offered)
+    TelemManager.follow_editor_base_mode('DCS', 'F-16C_50', 'JetAircraft', active_profile='Auto User')
+    assert controller.editor_requested == requested
+    assert controller.requested == []
+    if offered:
+        assert edited_aircraft == [('DCS', 'F-16C_50', 'JetAircraft', 'Auto User')]
+        assert controller.base_settings == {PARAM_VIBRATION: 0}
+
+
+@pytest.fixture
+def settings_form(monkeypatch, base_controller, edited_aircraft):
+    from telemffb.SettingsManager import SettingsManager
+    controller = base_controller()
+    mgr = SettingsManager()
+    mgr.update_state_vars(current_sim='DCS', current_class='JetAircraft',
+                          current_aircraft_name='F-16C_50', active_profile='Auto User')
+    monkeypatch.setattr(G, 'settings_mgr', mgr, raising=False)
+    monkeypatch.setattr(G, 'telem_manager', SimpleNamespace(set_paused=lambda paused: None), raising=False)
+    monkeypatch.setattr(G, 'device_type', 'joystick', raising=False)
+    monkeypatch.setattr(G, 'current_device_config_scope', 'joystick', raising=False)
+    return mgr, controller
+
+
+def test_an_offline_form_sets_the_base_mode(settings_form):
+    from telemffb.ui.widgets.SettingsLayout import SettingsLayout
+    mgr, controller = settings_form
+    mgr.go_offline()
+    mgr.offline_scope = 'MODEL'
+    SettingsLayout.follow_editor_base_mode()
+    assert controller.editor_requested == [FORCE_SENSING]
+    mgr.go_online()
+    assert controller.releases == 1
+
+
+@pytest.mark.parametrize('offline, scope, form_device', [
+    (False, None, 'joystick'),          # online: the loaded aircraft decides
+    (True, None, 'joystick'),           # offline, nothing picked yet
+    (True, 'MODEL', 'pedals'),          # the form shows another instance's device
+])
+def test_other_forms_leave_the_base_alone(settings_form, monkeypatch, offline, scope, form_device):
+    from telemffb.ui.widgets.SettingsLayout import SettingsLayout
+    mgr, controller = settings_form
+    if offline:
+        mgr.go_offline()
+    mgr.offline_scope = scope
+    monkeypatch.setattr(G, 'current_device_config_scope', form_device, raising=False)
+    SettingsLayout.follow_editor_base_mode()
+    assert controller.editor_requested == []
 
 
 def test_a_requested_mode_without_a_moza_base_loads_no_sdk():

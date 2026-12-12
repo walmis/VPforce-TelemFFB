@@ -41,6 +41,7 @@ from telemffb.hw.button_refs import button_binding_label, parse_button_ref
 from telemffb.hw.ffb_rhino import HapticEffect
 from telemffb.hw.moza_base_mode import force_sensing_hidden_settings
 from telemffb.state.app_state import AppState
+from telemffb.telem import TelemManager
 from telemffb.utils import validate_vpconf_profile, device_pid_key, dbprint, HiDpiPixmap
 import telemffb.utils as utils
 import styles
@@ -377,6 +378,21 @@ class SettingsLayout(QGridLayout):
             if item['name'] in hidden:
                 item['is_visible'] = 'false'
 
+    @staticmethod
+    def follow_editor_base_mode():
+        """Offline, a MOZA base with Force Sensing takes the mode of the
+        aircraft the form shows (see TelemManager.follow_editor_base_mode).
+        Every edit rebuilds the form, so this also covers a value that
+        equals the inherited one and is erased or never written."""
+        sm = G.settings_mgr
+        if not sm.offline_mode or not sm.offline_scope:
+            return
+        if G.current_device_config_scope not in (None, G.device_type):
+            # the form shows another instance's device
+            return
+        TelemManager.follow_editor_base_mode(sm.current_sim, sm.current_aircraft_name,
+                                             sm.current_class, active_profile=sm.active_profile or None)
+
     def eliminate_invisible(self, datalist):
         newlist = []
         for item in datalist:
@@ -538,6 +554,7 @@ class SettingsLayout(QGridLayout):
         self.is_visible(sorted_data)
         self.apply_conditional_gates(sorted_data)
         self.hide_for_force_sensing(sorted_data)
+        self.follow_editor_base_mode()
         self.get_parent_indent(sorted_data)
         newlist = self.eliminate_invisible(sorted_data)
 
