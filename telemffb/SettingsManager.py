@@ -185,6 +185,8 @@ class SettingsManager(QObject):
         """Restores the previously saved state, if available."""
         G.telem_manager.set_paused(False)
         if self._online_mode_backup is not None:
+            # the base goes back to the loaded aircraft's mode
+            MozaBaseModeController.instance().release_editor_mode()
             self.offline_mode = False
             self.update_state_vars(**self._online_mode_backup)
             self._online_mode_backup = None

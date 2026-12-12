@@ -159,6 +159,27 @@ def resolve_aircraft_config(the_sim, aircraft_name, input_modeltype='', device_t
     return params, cls_name, pattern, active_profile
 
 
+def follow_editor_base_mode(the_sim, aircraft_name, input_modeltype='', active_profile=None):
+    """Put a MOZA base with Force Sensing in the mode the aircraft in the
+    offline settings editor asks for.
+
+    Offline, telemetry is paused and no aircraft loads, so the base would
+    otherwise keep the last loaded aircraft's mode while the user picks a
+    spring mode, and the effect preview would play in that mode.  The
+    editor's mode holds until the editor closes
+    (``MozaBaseModeController.release_editor_mode``).
+    """
+    if not MozaBaseModeController.instance().offered():
+        return
+    try:
+        params, *_ = resolve_aircraft_config(the_sim, aircraft_name, input_modeltype,
+                                             active_profile=active_profile)
+    except Exception:
+        logging.exception("MOZA base: could not resolve the edited aircraft's settings")
+        return
+    TelemManager._handle_base_mode(params, editor=True)
+
+
 def build_aircraft(data_source, aircraft_name, device_type=None, cls_name='',
                    private_effects=True, active_profile=None):
     """Construct and configure an aircraft instance with no telemetry.
@@ -979,15 +1000,18 @@ class TelemManager(QObject, threading.Thread):
         return False
 
     @staticmethod
-    def _handle_base_mode(params):
+    def _handle_base_mode(params, editor=False):
         """Put a MOZA base with Force Sensing in the mode the aircraft's spring
         mode asks for: Force Sensing for 'MOZA Force Sensing', with the base
-        settings the aircraft overrides, DirectInput for any other."""
+        settings the aircraft overrides, DirectInput for any other.
+        ``editor`` asks for the aircraft in the offline settings editor
+        rather than the loaded one."""
         if 'spring_mode' not in params:
             return
         selected = force_sensing_selected(params)
         controller = MozaBaseModeController.instance()
-        controller.request_mode(FORCE_SENSING if selected else DINPUT, force_sensing_base_settings(params))
+        request = controller.request_editor_mode if editor else controller.request_mode
+        request(FORCE_SENSING if selected else DINPUT, force_sensing_base_settings(params))
         if selected and not controller.offered():
             logging.warning("Spring mode is 'MOZA Force Sensing', but the device in use is not a "
                             "MOZA base with Force Sensing: TelemFFB renders no spring for it")
