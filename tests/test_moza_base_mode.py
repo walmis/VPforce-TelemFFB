@@ -567,6 +567,10 @@ def sdk_log(text, level=2):
     moza_sdk._forward_log(ctypes.pointer(ctx), None)
 
 
+def sdk_levels(caplog):
+    return [r.levelno for r in caplog.records if r.getMessage().startswith('MOZA SDK: ')]
+
+
 ROUTINE_SDK_LINES = [
     "未处理消息 MsgType: 36864",
     r"无法读取设备服务版本，仍尝试启动，来源: 当前exe 路径: C:\Python312\MOZADeviceService.exe",
@@ -581,13 +585,13 @@ ROUTINE_SDK_LINES = [
 def test_routine_sdk_warnings_are_debug_only(caplog, line):
     with caplog.at_level(logging.DEBUG):
         sdk_log(line)
-    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert sdk_levels(caplog) == [logging.DEBUG]
 
 
 def test_a_failure_to_start_cockpits_device_service_stays_a_warning(caplog):
     with caplog.at_level(logging.DEBUG):
         sdk_log(r"设备服务启动失败，来源: 注册表 路径: C:\Program Files (x86)\MOZA Cockpit\bin\MOZADeviceService.exe")
-    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    assert sdk_levels(caplog) == [logging.WARNING]
 
 
 # ---- Trim Following in Force Sensing ------------------------------------
@@ -677,20 +681,32 @@ def test_force_sensing_without_a_base_for_it_is_a_warning(base_controller, caplo
 # ---- the offline settings editor sets the base mode -----------------------
 
 
-def test_the_editors_mode_wins_until_the_editor_closes(current_device):
+def test_the_editors_mode_holds_until_the_editor_closes(current_device):
     sdk = FakeSdk([ab9(force_mode=0)])
     controller, _ = in_mode(sdk, DINPUT, current_device)
     controller.request_editor_mode(FORCE_SENSING, OVERRIDES)
     settle(controller)
     assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
     assert base_values(sdk, OVERRIDES) == OVERRIDES
-    controller.request_mode(DINPUT)                 # the loaded aircraft, while editing
-    settle(controller)
-    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
     controller.release_editor_mode()
     settle(controller)
     assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
     assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+
+
+def test_an_aircraft_that_loads_ends_the_editors_mode(current_device):
+    sdk = FakeSdk([ab9(force_mode=0)])
+    controller = make(sdk)
+    opened(controller, FakeDevice(AB9), current_device)
+    controller.request_editor_mode(FORCE_SENSING, OVERRIDES)
+    settle(controller)
+    controller.request_mode(DINPUT)
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+    controller.release_editor_mode()
+    settle(controller)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
 
 
 def test_the_editor_switches_the_base_both_ways(current_device):
