@@ -7,15 +7,18 @@ commands, so the rules are checked without MOZA's DLL or hardware.
 import ctypes
 import logging
 import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from telemffb import utils
 from telemffb.hw import moza_base_mode, moza_effect_channel, moza_sdk
 from telemffb.hw.ffb_dinput import DInputEffectHandle, DInputFFBDevice
 from telemffb.hw.ffb_rhino import EFFECT_CONSTANT, EFFECT_SINE, EFFECT_SPRING, HapticEffect
 from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MOZA_VENDOR_ID,
-                                        PARAM_FFB_SOURCE, PARAM_FORCE_MODE,
+                                        PARAM_FFB_SOURCE, PARAM_FORCE_MODE, PARAM_VIBRATION,
                                         MozaBaseModeController)
 from telemffb.hw.moza_effect_channel import COMMANDS, PARAM_TORQUE, MozaEffectChannel
 from telemffb.hw.moza_sdk import VT_UINT
@@ -42,6 +45,7 @@ class FakeSdk:
         self.sent = []          # (command name, [argument values])
         self.fetches = 0
         self.ignore_writes = False
+        self.refused = set()
 
     def flight_bases(self):
         return [(i, MOZA_VENDOR_ID, pid, f"base {i}") for i, (pid, _) in enumerate(self.bases)]
@@ -63,7 +67,7 @@ class FakeSdk:
 
     def write(self, handle, parameter_id, value_type, value):
         self.writes.append((parameter_id, value))
-        if not self.ignore_writes:
+        if not self.ignore_writes and parameter_id not in self.refused:
             self._params(handle)[parameter_id] = value
         return 0
 
@@ -90,8 +94,20 @@ class FakeSdk:
         return [values for name, values in self.sent if name == command]
 
 
-def ab9(force_mode=0, ffb_source=1):
-    return (AB9, {PARAM_FORCE_MODE: force_mode, PARAM_FFB_SOURCE: ffb_source, PARAM_TORQUE: 0})
+#: the base's own Force Sensing settings, as MOZA Cockpit left them
+OWN_SETTINGS = {
+    **{f'Main_SteerForceSensingForceLimit_{side}_{axis}': 50 for side in ('Pos', 'Neg') for axis in 'XY'},
+    **{f'Main_SteerForceSensingForceDeadzone_{side}_{axis}': 5 for side in ('Pos', 'Neg') for axis in 'XY'},
+    **{f'Main_SteerForceSensingTravelLimit_{side}_{axis}': 0 for side in ('Pos', 'Neg') for axis in 'XY'},
+    PARAM_VIBRATION: 1,
+}
+
+
+def ab9(force_mode=0, ffb_source=1, settings=True):
+    params = {PARAM_FORCE_MODE: force_mode, PARAM_FFB_SOURCE: ffb_source, PARAM_TORQUE: 0}
+    if settings:
+        params.update(OWN_SETTINGS)
+    return (AB9, params)
 
 
 def ab6(ffb_source=1):
@@ -605,8 +621,9 @@ class RecordingController:
         self.requested = []
         self._offered = offered
 
-    def request_mode(self, mode):
+    def request_mode(self, mode, base_settings=None):
         self.requested.append(mode)
+        self.base_settings = base_settings
 
     def offered(self):
         return self._offered
@@ -727,3 +744,180 @@ def test_another_spring_mode_hides_nothing(spring_mode):
 
 def test_a_form_without_a_spring_mode_hides_nothing():
     assert moza_base_mode.force_sensing_hidden_settings(form()[1:]) == set()
+
+
+# ---- the base's Force Sensing settings ------------------------------------
+
+
+def aircraft(spring_mode='FORCE_SENSING', **settings):
+    return {'spring_mode': spring_mode, **settings}
+
+
+def both_sides(parameter, axis, value):
+    return {f'{parameter}_{side}_{axis}': value for side in ('Pos', 'Neg')}
+
+
+FORCE_LIMIT = 'Main_SteerForceSensingForceLimit'
+OVERRIDES = {**both_sides(FORCE_LIMIT, 'Y', 60), **both_sides(FORCE_LIMIT, 'X', 80), PARAM_VIBRATION: 0}
+
+
+def test_a_setting_without_its_override_sets_nothing():
+    assert moza_base_mode.force_sensing_base_settings(aircraft(moza_fs_pitch_force_limit=0.6)) == {}
+
+
+def test_an_override_sets_both_directions_of_each_axis():
+    settings = moza_base_mode.force_sensing_base_settings(aircraft(
+        moza_fs_set_force_limit=True, moza_fs_pitch_force_limit=0.6, moza_fs_roll_force_limit=0.8))
+    assert settings == {**both_sides(FORCE_LIMIT, 'Y', 60), **both_sides(FORCE_LIMIT, 'X', 80)}
+
+
+@pytest.mark.parametrize('kind, value, base', [
+    ('force_deadzone', 0.12, 12),
+    ('travel_limit', 15, 5),
+    ('travel_limit', 0, -10),
+    ('force_limit', 0.0, 1),
+])
+def test_a_setting_becomes_the_base_value(kind, value, base):
+    parameter = {'force_deadzone': 'Main_SteerForceSensingForceDeadzone',
+                 'travel_limit': 'Main_SteerForceSensingTravelLimit', 'force_limit': FORCE_LIMIT}[kind]
+    settings = moza_base_mode.force_sensing_base_settings(aircraft(
+        **{f'moza_fs_set_{kind}': True, f'moza_fs_pitch_{kind}': value, f'moza_fs_roll_{kind}': value}))
+    assert settings == {**both_sides(parameter, 'Y', base), **both_sides(parameter, 'X', base)}
+
+
+@pytest.mark.parametrize('vibration, base', [(True, 1), (False, 0)])
+def test_the_vibration_override(vibration, base):
+    settings = moza_base_mode.force_sensing_base_settings(aircraft(
+        moza_fs_set_vibration=True, moza_fs_out_of_range_vibration=vibration))
+    assert settings == {PARAM_VIBRATION: base}
+
+
+def test_another_spring_mode_overrides_nothing():
+    assert moza_base_mode.force_sensing_base_settings(aircraft(
+        'DINPUT_TAP', moza_fs_set_force_limit=True, moza_fs_pitch_force_limit=0.6,
+        moza_fs_roll_force_limit=0.6)) == {}
+
+
+@pytest.mark.parametrize('changed, applies', [
+    ({'moza_fs_roll_force_limit': 0.5}, True),
+    ({'spring_mode': 'ADVANCED'}, True),
+    ({'trim_following': True}, False),
+])
+def test_which_setting_changes_reach_the_base(changed, applies):
+    assert moza_base_mode.base_mode_settings_changed(changed) is applies
+
+
+def base_values(sdk, names):
+    return {name: sdk.bases[0][1][name] for name in names}
+
+
+def overridden(current_device, sdk=None, overrides=OVERRIDES):
+    sdk = sdk or FakeSdk([ab9()])
+    controller = make(sdk)
+    device = FakeDevice(AB9)
+    opened(controller, device, current_device)
+    controller.request_mode(FORCE_SENSING, overrides)
+    settle(controller)
+    return sdk, controller, device
+
+
+def test_force_sensing_writes_the_aircrafts_overrides(current_device):
+    sdk, _, _ = overridden(current_device)
+    assert base_values(sdk, OVERRIDES) == OVERRIDES
+
+
+@pytest.mark.parametrize('mode', [FORCE_SENSING, DINPUT])
+def test_an_aircraft_without_overrides_gives_the_base_its_own_values_back(current_device, mode):
+    sdk, controller, _ = overridden(current_device)
+    controller.request_mode(mode, {})
+    settle(controller)
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+
+
+def test_the_own_value_is_the_one_before_the_first_override(current_device):
+    sdk, controller, _ = overridden(current_device)
+    controller.request_mode(FORCE_SENSING, {**OVERRIDES, **both_sides(FORCE_LIMIT, 'Y', 70)})
+    settle(controller)
+    controller.request_mode(DINPUT)
+    settle(controller)
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+
+
+def test_exit_gives_the_base_its_own_values_back(current_device):
+    sdk, controller, _ = overridden(current_device)
+    controller.shutdown()
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
+
+
+def test_an_unchanged_override_is_not_written_again(current_device):
+    sdk, controller, _ = overridden(current_device)
+    writes = len(sdk.writes)
+    controller.request_mode(FORCE_SENSING, OVERRIDES)
+    settle(controller)
+    assert len(sdk.writes) == writes
+
+
+def test_a_base_without_the_settings_only_switches_mode(current_device):
+    sdk, _, _ = overridden(current_device, FakeSdk([ab9(settings=False)]))
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    assert not [name for name, _ in sdk.writes if name.startswith('Main_SteerForceSensing')]
+
+
+def test_a_refused_override_does_not_stop_the_switch(current_device, monkeypatch):
+    monkeypatch.setattr(moza_base_mode, 'CONFIRM_INTERVAL_S', 0.0)
+    sdk = FakeSdk([ab9()])
+    sdk.refused = set(both_sides(FORCE_LIMIT, 'Y', 0))
+    overridden(current_device, sdk)
+    assert sdk.bases[0][1][PARAM_FORCE_MODE] == 1
+    accepted = {**both_sides(FORCE_LIMIT, 'X', 80), PARAM_VIBRATION: 0}
+    assert base_values(sdk, accepted) == accepted
+
+
+def test_a_reopened_base_gets_its_overrides_again(current_device):
+    sdk, controller, device = overridden(current_device)
+    sdk.bases[0][1].update(OWN_SETTINGS)           # power-cycled with its own values
+    opened(controller, device, current_device)
+    assert base_values(sdk, OVERRIDES) == OVERRIDES
+    controller.request_mode(DINPUT)
+    settle(controller)
+    assert base_values(sdk, OWN_SETTINGS) == OWN_SETTINGS
+
+
+def test_the_spring_mode_passes_the_overrides(base_controller):
+    from telemffb.telem.TelemManager import TelemManager
+    controller = base_controller()
+    TelemManager._handle_base_mode(aircraft(moza_fs_set_vibration=True, moza_fs_out_of_range_vibration=False))
+    assert controller.base_settings == {PARAM_VIBRATION: 0}
+
+
+@pytest.mark.parametrize('sim', ['DCS', 'BMS', 'IL2', 'IL2K', 'MSFS', 'XPLANE'])
+def test_force_sensing_shows_the_base_settings(sim):
+    root = ET.parse(Path(__file__).resolve().parents[1] / 'defaults.xml').getroot()
+    rows = [{'name': d.findtext('name'), 'effecttype': d.findtext('effecttype') or '',
+             'prereq': d.findtext('prereq') or '', 'datatype': d.findtext('datatype'),
+             'value': d.findtext('value') or ''}
+            for d in root.findall(f'defaults[{sim}="true"][joystick="true"]')]
+    for r in rows:
+        if r['name'] == 'spring_mode':
+            r['value'] = FORCE_SENSING
+    base_settings = {r['name'] for r in rows if r['name'].startswith('moza_fs_')}
+    assert len(base_settings) == 12
+    assert base_settings.isdisjoint(moza_base_mode.force_sensing_hidden_settings(rows))
+
+
+@pytest.mark.parametrize('sim, model', [('DCS', 'F-16C_50'), ('BMS', 'F-16.*')])
+def test_the_f16_carries_force_sensing_values_for_its_spring_mode(sim, model):
+    root = ET.parse(Path(__file__).resolve().parents[1] / 'defaults.xml').getroot()
+    params = utils.sanitize_dict({
+        m.findtext('name'): m.findtext('value') for m in root.iter('models')
+        if m.findtext('model') == model and m.findtext('sim') == sim
+        and m.findtext('device') in ('joystick', 'any')})
+    assert 'spring_mode' not in params
+    params['spring_mode'] = FORCE_SENSING
+    expected = {PARAM_VIBRATION: 0}
+    for parameter, pitch, roll in ((FORCE_LIMIT, 60, 48),
+                                   ('Main_SteerForceSensingForceDeadzone', 0, 0),
+                                   ('Main_SteerForceSensingTravelLimit', 0, 0)):
+        expected.update({**both_sides(parameter, 'Y', pitch), **both_sides(parameter, 'X', roll)})
+    assert moza_base_mode.force_sensing_base_settings(params) == expected
