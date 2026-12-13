@@ -501,7 +501,9 @@ class TestTapAdvancedSpring:
 
     def _run_frame(self, inst, state):
         import unittest.mock as mock
-        with mock.patch("telemffb.hw.ffb_tap.read_game_spring", return_value=state), \
+        status = ffb_tap.TAP_SPRING if state else ffb_tap.TAP_NOT_CAPTURED
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap",
+                        return_value=(status, state, None)), \
                 mock.patch("telemffb.hw.ffb_tap.read_game_effects", return_value=None), \
                 mock.patch("telemffb.hw.ffb_tap.device_is_tapped", return_value=False), \
                 mock.patch("telemffb.hw.ffb_tap.game_started_first", return_value=False):
@@ -530,24 +532,79 @@ class TestTapAdvancedSpring:
         from telemffb.hw.ffb_dinput import DINPUT_CAPABILITIES
         case, inst = self._make_instance(DINPUT_CAPABILITIES)
         import unittest.mock as mock
-        with mock.patch("telemffb.hw.ffb_tap.read_game_spring", return_value=self._state()), \
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap",
+                        return_value=(ffb_tap.TAP_SPRING, self._state(), None)), \
                 mock.patch("telemffb.hw.ffb_tap.read_game_effects", return_value=None):
             assert inst.ffb_tap_advanced_spring(0.5, 0.5, 0.25, -0.75) is True
         assert inst._tap_cond_x.cpOffset == 2048        # 1024 + 0.25 * 4096
         assert inst._tap_cond_y.cpOffset == -4096       # -2048 - 3072, clamped
 
-    def test_no_capture_stops_the_spring(self):
+    def test_untapped_device_stops_the_spring(self):
         from telemffb.hw.ffb_dinput import DINPUT_CAPABILITIES
         case, inst = self._make_instance(DINPUT_CAPABILITIES)
         self._run_frame(inst, None)
         assert not case.mock_effects.dict['adv_spr'].started
         assert inst._telem_data['FFB_Tap'] == 'inactive'
 
+    def _run_frame_tapped_without_spring(self, inst):
+        import unittest.mock as mock
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap",
+                        return_value=(ffb_tap.TAP_NO_SPRING, None, None)), \
+                mock.patch.object(inst, "_ffb_tap_game_effects",
+                                  wraps=inst._ffb_tap_game_effects) as fx, \
+                mock.patch("telemffb.hw.ffb_tap.device_is_tapped", return_value=True), \
+                mock.patch("telemffb.hw.ffb_tap.game_started_first", return_value=False):
+            inst.ac_modify_game_spring()
+        return fx
+
+    def test_tapped_device_without_game_spring_gets_the_curve(self):
+        """A module that never starts its spring (DCS Bf 109 K-4): the tap
+        swallows the device, so the curve must center the stick itself."""
+        from telemffb.hw.ffb_dinput import DINPUT_CAPABILITIES
+        case, inst = self._make_instance(DINPUT_CAPABILITIES)
+        fx = self._run_frame_tapped_without_spring(inst)
+        assert case.mock_effects.dict['adv_spr'].started
+        for cond in (inst._tap_cond_x, inst._tap_cond_y):
+            assert cond.positiveCoefficient == 2048    # IAS 50 on the 0..100 curve
+            assert cond.negativeCoefficient == 2048
+            assert cond.cpOffset == 0
+            assert cond.positiveSaturation == 4096
+            assert cond.negativeSaturation == 4096
+            assert cond.deadBand == 0
+        assert inst._telem_data['FFB_Tap'] == 'inactive'
+        assert inst._telem_data['FFB_X_Force'] == 0.5
+        assert inst._telem_data['FFB_Y_Center'] == 0.0
+        fx.assert_called_once_with(None)   # the other effects reconcile, same read
+
+    def test_own_spring_carries_trim_and_g_shifts(self):
+        import unittest.mock as mock
+        from telemffb.hw.ffb_dinput import DINPUT_CAPABILITIES
+        case, inst = self._make_instance(DINPUT_CAPABILITIES)
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap",
+                        return_value=(ffb_tap.TAP_NO_SPRING, None, None)), \
+                mock.patch("telemffb.hw.ffb_tap.read_game_effects", return_value=None), \
+                mock.patch("telemffb.hw.ffb_tap.device_is_tapped", return_value=True):
+            assert inst.ffb_tap_advanced_spring(0.5, 0.25, 0.25, -1.5) is True
+        assert inst._tap_cond_x.cpOffset == 1024        # 0.25 * 4096
+        assert inst._tap_cond_y.cpOffset == -4096       # clamped
+        assert inst._tap_cond_y.positiveCoefficient == 1024
+
+    def test_game_spring_returning_takes_over_from_own_spring(self):
+        from telemffb.hw.ffb_dinput import DINPUT_CAPABILITIES
+        case, inst = self._make_instance(DINPUT_CAPABILITIES)
+        self._run_frame_tapped_without_spring(inst)
+        assert inst._tap_cond_y.positiveSaturation == 4096
+        self._run_frame(inst, self._state())
+        assert inst._tap_cond_x.cpOffset == 1024
+        assert inst._tap_cond_y.positiveSaturation == 3000
+        assert inst._tap_cond_y.deadBand == 100
+        assert inst._telem_data['FFB_Tap'] == 'active'
+
     def test_untapped_adjuster_device_never_reads_the_tap(self):
         import unittest.mock as mock
         from telemffb.hw.ffb_backend import VPFORCE_CAPABILITIES
         case, inst = self._make_instance(VPFORCE_CAPABILITIES)
-        with mock.patch("telemffb.hw.ffb_tap.read_game_spring") as read, \
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap") as read, \
                 mock.patch("telemffb.hw.ffb_tap.device_is_tapped", return_value=False):
             inst.ac_modify_game_spring()
         read.assert_not_called()
@@ -560,7 +617,8 @@ class TestTapAdvancedSpring:
         import unittest.mock as mock
         from telemffb.hw.ffb_backend import VPFORCE_CAPABILITIES
         case, inst = self._make_instance(VPFORCE_CAPABILITIES)
-        with mock.patch("telemffb.hw.ffb_tap.read_game_spring", return_value=self._state()), \
+        with mock.patch("telemffb.hw.ffb_tap.read_game_tap",
+                        return_value=(ffb_tap.TAP_SPRING, self._state(), None)), \
                 mock.patch("telemffb.hw.ffb_tap.read_game_effects", return_value=None), \
                 mock.patch("telemffb.hw.ffb_tap.device_is_tapped", return_value=True):
             inst.ac_modify_game_spring()

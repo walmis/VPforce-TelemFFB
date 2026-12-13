@@ -87,6 +87,11 @@ def no_real_hardware(monkeypatch):
             ('telemffb.hw.ffb_tap', 'device_is_tapped', lambda *a, **k: False),
             ('telemffb.hw.ffb_tap', 'game_started_first', lambda *a, **k: False),
             ('telemffb.hw.ffb_tap', 'read_game_spring', lambda *a, **k: None),
+            # ffb_tap.TAP_NOT_CAPTURED (the module isn't imported here)
+            ('telemffb.hw.ffb_tap', 'read_game_spring_status',
+             lambda *a, **k: ('not_captured', None)),
+            ('telemffb.hw.ffb_tap', 'read_game_tap',
+             lambda *a, **k: ('not_captured', None, None)),
             ('telemffb.hw.ffb_tap', 'read_game_effects', lambda *a, **k: None)):
         try:
             module = importlib.import_module(module_name)

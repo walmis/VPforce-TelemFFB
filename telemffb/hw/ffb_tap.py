@@ -101,6 +101,12 @@ STILL_ACTIVE = 259
 
 PID_CHECK_INTERVAL_S = 1.0   # amortize the writer-liveness syscall
 
+# read_game_spring_status() outcomes
+TAP_NOT_CAPTURED = "not_captured"   # no live writer, or this device not mirrored
+TAP_PAUSED = "paused"               # captured, the game paused the device
+TAP_NO_SPRING = "no_spring"         # captured and active, no spring playing
+TAP_SPRING = "spring"               # captured, a game spring is playing
+
 
 # ---------------------------------------------------------------------------
 # ctypes mirror of the FfbTapShm layout (ffb_tap.h in the wrapper repo).
@@ -528,6 +534,12 @@ class FfbTapReader:
         self._presence_cache = (now, value)
         return value
 
+    def _is_target(self, dev) -> bool:
+        """Whether a mirror block is this instance's device by its USB ids
+        (True when no ids are stored: nothing says it isn't)."""
+        ids = self._target_ids()
+        return ids is None or (dev.vid, dev.pid) == ids
+
     def _select_device(self, shm: TapShm, warn: bool = True,
                        strict: bool = False):
         """The mirror block this instance renders, or None.
@@ -634,24 +646,53 @@ class FfbTapReader:
         Called from the telemetry loop, so state-transition logging is
         edge-triggered here.
         """
-        shm = self.snapshot()
+        return self.read_game_spring_status()[1]
+
+    def read_game_spring_status(self) -> tuple:
+        """:meth:`read_game_spring` with the reason for a None answer, from
+        the same snapshot: ``(status, state)``, status one of
+        TAP_NOT_CAPTURED (no writer, wrong protocol version, this device
+        not in the mirror), TAP_PAUSED, TAP_NO_SPRING (this device captured
+        and active, no spring playing; unlike a playing spring, never
+        reported for another device's lone block) or TAP_SPRING (``state``
+        is the playing spring, chosen as :meth:`read_game_spring` always has).
+        Unlike :meth:`device_tapped` it is never cached, so a lost writer
+        shows on the very frame it is read."""
+        status, state, _ = self._spring_status_of(self.snapshot())
+        return status, state
+
+    def read_game_tap(self) -> tuple:
+        """``(status, spring_state, effects)``: :meth:`read_game_spring_status`
+        and :meth:`read_game_effects` from ONE snapshot, so a frame that
+        acts on both never mixes two moments of the mirror (a block that
+        resumes, vanishes or is replaced between two reads).  ``effects`` is
+        None unless the status is TAP_NO_SPRING or TAP_SPRING."""
+        status, state, dev = self._spring_status_of(self.snapshot())
+        effects = (self._effects_of(dev)
+                   if status in (TAP_NO_SPRING, TAP_SPRING) else None)
+        return status, state, effects
+
+    def _spring_status_of(self, shm) -> tuple:
+        """``(status, state, device block)`` of one snapshot - see
+        :meth:`read_game_spring_status`; the block is None unless the
+        status is TAP_NO_SPRING or TAP_SPRING."""
         if shm is None or shm.magic != TAP_MAGIC:
             self._log_writer_state(False)
-            return None
+            return TAP_NOT_CAPTURED, None, None
         if shm.version != TAP_VERSION:
             if not self._logged_writer:
                 logging.warning(f"DirectInput tap: protocol version {shm.version} != "
                                 f"{TAP_VERSION}; ignoring tap")
                 self._logged_writer = True
-            return None
+            return TAP_NOT_CAPTURED, None, None
         if not self.writer_alive(shm):
             self._log_writer_state(False)
-            return None
+            return TAP_NOT_CAPTURED, None, None
         self._log_writer_state(True, shm.writerPid)
 
         dev = self._select_device(shm)
         if dev is None:
-            return None
+            return TAP_NOT_CAPTURED, None, None
         name = dev.name.decode("utf-8", "replace")
         if self._logged_device_gen != (dev.generation, dev.resetCount):
             logging.info(f"DirectInput tap: tapped device [{name}] "
@@ -659,7 +700,7 @@ class FfbTapReader:
                          f"gen={dev.generation} resets={dev.resetCount}")
             self._logged_device_gen = (dev.generation, dev.resetCount)
         if dev.pausedState:
-            return None
+            return TAP_PAUSED, None, None
         x_parts, y_parts, updates = [], [], 0
         for e in dev.effects:
             if e.slotUsed and e.effectType == ET_SPRING and e.playing:
@@ -672,15 +713,21 @@ class FfbTapReader:
                     y_parts.append(_translate_axis(c, 1, gain))
                 updates += e.updateCount
         if not (x_parts or y_parts):
-            return None   # tapped device present, no playing spring
-        return TapSpringState(
+            # Captured without a spring is a claim about THIS device (the
+            # caller may render its own spring on it), so the lone-device
+            # fallback doesn't count, as in device_tapped(): a lone block
+            # of another, known-different device is not our capture.
+            if not self._is_target(dev):
+                return TAP_NOT_CAPTURED, None, None
+            return TAP_NO_SPRING, None, dev   # tapped device present, no playing spring
+        return TAP_SPRING, TapSpringState(
             x=_merge_axis(x_parts) if x_parts else None,
             y=_merge_axis(y_parts) if y_parts else None,
             device_name=name,
             generation=dev.generation,
             reset_count=dev.resetCount,
             update_count=updates,
-        )
+        ), dev
 
     def read_game_effects(self) -> Optional[TapGameEffects]:
         """Every mirrored NON-spring effect slot of this instance's tapped
@@ -705,6 +752,11 @@ class FfbTapReader:
         dev = self._select_device(shm)
         if dev is None or dev.pausedState:
             return None
+        return self._effects_of(dev)
+
+    @staticmethod
+    def _effects_of(dev) -> TapGameEffects:
+        """The non-spring effect slots of one mirror block, translated."""
         out = TapGameEffects(
             device_name=dev.name.decode("utf-8", "replace"),
             generation=dev.generation,
@@ -739,6 +791,30 @@ def read_game_spring() -> Optional[TapSpringState]:
     except Exception:
         logging.exception("DirectInput tap: read failed")
         return None
+
+
+def read_game_spring_status() -> tuple:
+    """Aircraft-facing entry point (see FfbTapReader.read_game_spring_status)."""
+    global _reader
+    if _reader is None:
+        _reader = FfbTapReader()
+    try:
+        return _reader.read_game_spring_status()
+    except Exception:
+        logging.exception("DirectInput tap: read failed")
+        return TAP_NOT_CAPTURED, None
+
+
+def read_game_tap() -> tuple:
+    """Aircraft-facing entry point (see FfbTapReader.read_game_tap)."""
+    global _reader
+    if _reader is None:
+        _reader = FfbTapReader()
+    try:
+        return _reader.read_game_tap()
+    except Exception:
+        logging.exception("DirectInput tap: read failed")
+        return TAP_NOT_CAPTURED, None, None
 
 
 def device_is_tapped() -> bool:

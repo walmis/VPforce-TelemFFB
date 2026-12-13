@@ -43,6 +43,9 @@ from telemffb.SettingsManager import SpringModeEnum
 from telemffb.hw import effect_levels
 from telemffb.hw.ffb_rhino import EFFECT_SPRING, FFBReport_SetCondition
 
+# _ffb_tap_game_effects' default: read the mirror itself (None means "none")
+_READ_EFFECTS = object()
+
 
 class FfbTapMixIn:
     # Axis-orientation corrections for the mirrored game spring.
@@ -172,18 +175,46 @@ class FfbTapMixIn:
         """Render the tap's captured game spring with the Advanced Dynamic
         curve (gains 0..1) as its coefficients and the trim/G shifts
         (normalized -1..1) added to the game's center.  Returns True while
-        rendering; False, with the effect stopped, when nothing is captured.
+        rendering; False, with the effect stopped, when the tap is not
+        capturing this device or the game paused it.
+
+        A captured, active device whose game spring is not playing - a
+        module that never starts one (DCS Bf 109 K-4 and other ED
+        warbirds), the menus - still gets the curve: the tap swallows
+        everything the game sends, so nothing else can center the stick, and
+        the curve is all the mode needs.  It renders on a zero center with
+        the trim/G shifts, full saturation and no deadband.
+
+        The whole frame - spring decision and mirrored effects - rests on
+        ONE uncached snapshot of the mirror: a lost writer stops the spring
+        on the frame it is seen, and a block that resumes, vanishes or is
+        replaced mid-frame can't mix two moments of the mirror.
         """
         from telemffb.hw import ffb_tap
-        state = ffb_tap.read_game_spring()
+        status, state, game_effects = ffb_tap.read_game_tap()
         self.telem_data['FFB_Tap'] = 'active' if state else 'inactive'
-        if state is None:
+        if status == ffb_tap.TAP_NOT_CAPTURED:
             self.effects['adv_spr'].stop()
+            # nothing is mirrored any more: release what was
+            self._tap_effects_teardown()
             self._warn_if_tap_is_missing(mode_name="Advanced Dynamic")
             return False
 
-        # the tap swallows every game effect, not only the spring
-        self._ffb_tap_game_effects()
+        if status == ffb_tap.TAP_PAUSED:
+            self.effects['adv_spr'].stop()
+            self._tap_effects_teardown()
+            return False
+
+        # the tap swallows every game effect, not only the spring; they
+        # come from the same snapshot as the status
+        self._ffb_tap_game_effects(game_effects)
+
+        if state is None:
+            own = self._own_spring_axis()
+            self._render_advanced_spring(
+                ((own, self._tap_cond_x, gain_x, cp0_x, 'X'),
+                 (own, self._tap_cond_y, gain_y, cp0_y, 'Y')))
+            return True
 
         x_state, y_state = state.x, state.y
         if self.tap_spring_swap_axes:
@@ -193,11 +224,39 @@ class FfbTapMixIn:
         if self.tap_spring_invert_y and y_state is not None:
             y_state = y_state.inverted()
 
+        self._render_advanced_spring(
+            ((x_state, self._tap_cond_x, gain_x, cp0_x, 'X'),
+             (y_state, self._tap_cond_y, gain_y, cp0_y, 'Y')))
+        return True
+
+    @staticmethod
+    def _own_spring_axis():
+        """A centered, unlimited spring axis for the curve to drive when the
+        game provides none (see ffb_tap_advanced_spring)."""
+        from telemffb.hw.ffb_tap import TapAxisCondition
+        return TapAxisCondition(offset=0, positive_coefficient=0,
+                                negative_coefficient=0,
+                                positive_saturation=4096,
+                                negative_saturation=4096, deadband=0)
+
+    def _render_advanced_spring(self, axes):
+        """Start the Advanced Dynamic spring: each axis takes the curve gain
+        as its coefficients and the trim/G shift on the given center.  An
+        axis the game's spring does not drive is written as a zero block -
+        the device effect keeps whatever it was last given otherwise (an
+        earlier two-axis spring, the own-spring fallback)."""
         spring = self.effects['adv_spr'].spring()
-        for axis_state, cond, gain, cp0, axis_name in (
-                (x_state, self._tap_cond_x, gain_x, cp0_x, 'X'),
-                (y_state, self._tap_cond_y, gain_y, cp0_y, 'Y')):
+        for axis_state, cond, gain, cp0, axis_name in axes:
             if axis_state is None:
+                cond.cpOffset = 0
+                cond.positiveCoefficient = 0
+                cond.negativeCoefficient = 0
+                cond.positiveSaturation = 0
+                cond.negativeSaturation = 0
+                cond.deadBand = 0
+                spring.setCondition(cond)
+                self.telem_data[f'FFB_{axis_name}_Force'] = 0.0
+                self.telem_data[f'FFB_{axis_name}_Center'] = 0.0
                 continue
             coefficient = round(max(0.0, min(1.0, gain)) * 4096)
             offset = max(-4096, min(4096, axis_state.offset + round(cp0 * 4096)))
@@ -211,7 +270,6 @@ class FfbTapMixIn:
             self.telem_data[f'FFB_{axis_name}_Force'] = round(coefficient / 4096, 4)
             self.telem_data[f'FFB_{axis_name}_Center'] = round(offset / 4096, 4)
         spring.start(override=True)
-        return True
 
     def _warn_if_tap_is_missing(self, mode_name="Game Managed (DirectInput Tap)"):
         """Say so when a tap-fed spring mode has no live tap behind it -
@@ -356,7 +414,7 @@ class FfbTapMixIn:
         self._tap_start_counts.pop(name, None)
         self._tap_transient_until.pop(name, None)
 
-    def _ffb_tap_game_effects(self):
+    def _ffb_tap_game_effects(self, state=_READ_EFFECTS):
         """Reconcile the mirrored non-spring effects onto the device.
 
         A playing slot renders; a stopped slot stops; a vacated slot, a
@@ -366,9 +424,13 @@ class FfbTapMixIn:
         replayed for its recorded duration; a missed INFINITE-duration
         blip is unknowable (it already stopped, length < one poll) and is
         dropped.
+
+        ``state`` is the mirror already read for this frame (None: nothing
+        to mirror); left out, it is read here.
         """
         from telemffb.hw import ffb_tap
-        state = ffb_tap.read_game_effects()
+        if state is _READ_EFFECTS:
+            state = ffb_tap.read_game_effects()
         if state is None:
             self._tap_effects_teardown()
             return
