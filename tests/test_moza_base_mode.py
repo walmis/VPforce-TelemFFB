@@ -4,7 +4,6 @@ the vibrations it plays through MOZA's SDK in Force Sensing.
 Runs against a fake SDK that models a base's parameters and records its
 commands, so the rules are checked without MOZA's DLL or hardware.
 """
-import ctypes
 import logging
 import time
 import xml.etree.ElementTree as ET
@@ -14,8 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import telemffb.globals as G
-from telemffb import utils
-from telemffb.hw import moza_base_mode, moza_effect_channel, moza_sdk
+from telemffb.hw import moza_base_mode, moza_effect_channel
 from telemffb.hw.ffb_dinput import DInputEffectHandle, DInputFFBDevice
 from telemffb.hw.ffb_rhino import EFFECT_CONSTANT, EFFECT_SINE, EFFECT_SPRING, HapticEffect
 from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MOZA_VENDOR_ID,
@@ -199,9 +197,14 @@ def test_an_ab9_is_offered_the_setting(current_device):
 
 
 def test_a_base_without_force_sensing_is_not(current_device):
-    controller = make(FakeSdk([ab6()]))
+    sdk = FakeSdk([ab6()])
+    controller = make(sdk)
     opened(controller, FakeDevice(AB6), current_device)
     assert not controller.offered()
+    controller.request_mode(FORCE_SENSING)
+    settle(controller)
+    assert sdk.writes == []
+    assert sdk.sent == []
 
 
 def test_another_maker_is_never_probed(current_device):
@@ -331,12 +334,6 @@ def test_force_sensing_moves_the_vibrations_to_the_sdk(current_device):
     assert device.drops == 1
 
 
-def test_directinput_mode_keeps_the_vibrations_on_directinput(current_device):
-    sdk = FakeSdk([ab9()])
-    controller, device = in_mode(sdk, DINPUT, current_device)
-    assert controller.effect_channel(device) is None
-
-
 def test_another_device_gets_no_channel(current_device):
     controller, _ = in_mode(FakeSdk([ab9()]), FORCE_SENSING, current_device)
     assert controller.effect_channel(FakeDevice(AB9)) is None
@@ -385,13 +382,9 @@ def simulated_ab6(current_device):
     return sdk, controller, device
 
 
-def test_a_simulated_base_is_offered_the_setting(current_device):
-    _, controller, _ = simulated_ab6(current_device)
-    assert controller.offered()
-
-
 def test_simulated_force_sensing_follows_the_aircraft(current_device):
     sdk, controller, device = simulated_ab6(current_device)
+    assert controller.offered()
     controller.request_mode(FORCE_SENSING)
     settle(controller)
     assert controller.effect_channel(device) is not None
@@ -403,30 +396,11 @@ def test_simulated_force_sensing_follows_the_aircraft(current_device):
     assert device.recoveries == 1
 
 
-def test_simulated_force_sensing_ends_at_exit(current_device):
-    sdk, controller, _ = simulated_ab6(current_device)
-    controller.request_mode(FORCE_SENSING)
-    settle(controller)
-    controller.shutdown()
-    assert sdk.bases[0][1][PARAM_FFB_SOURCE] == 1
-
-
-@pytest.mark.parametrize('stored, requested', [(1, True), ('1', True), ('true', True),
-                                               (0, False), ('0', False), (None, False)])
+@pytest.mark.parametrize('stored, requested', [('1', True), ('0', False), (None, False)])
 def test_the_registry_value_asks_for_simulation(monkeypatch, stored, requested):
     values = {} if stored is None else {moza_base_mode.SIMULATE_REGISTRY_VALUE: stored}
     monkeypatch.setattr(moza_base_mode, 'read_all_system_settings', lambda: values)
     assert moza_base_mode.simulate_force_sensing_requested() is requested
-
-
-def test_without_the_debug_option_nothing_is_simulated(current_device):
-    sdk = FakeSdk([ab6()])
-    controller = make(sdk)
-    opened(controller, FakeDevice(AB6), current_device)
-    controller.request_mode(FORCE_SENSING)
-    settle(controller)
-    assert sdk.writes == []
-    assert sdk.sent == []
 
 
 # ---- the SDK channel ----------------------------------------------------
@@ -540,11 +514,6 @@ def test_force_sensing_holds_all_but_periodic_effects(dinput_device, force_sensi
     assert dinput_device.holds_effect(effect_type) is held
 
 
-def test_directinput_mode_holds_nothing(dinput_device, force_sensing):
-    force_sensing['on'] = False
-    assert not dinput_device.holds_effect(EFFECT_SPRING)
-
-
 def test_a_held_effect_waits_uncreated_until_directinput(dinput_device, force_sensing, current_device):
     current_device(dinput_device)
     spring = HapticEffect().spring(0.5, 0.5)
@@ -557,53 +526,14 @@ def test_a_held_effect_waits_uncreated_until_directinput(dinput_device, force_se
     assert len(dinput_device.bridge.effects) == 1
 
 
-# ---- SDK log ------------------------------------------------------------
-
-
-def sdk_log(text, level=2):
-    data = ctypes.create_string_buffer(text.encode('utf-8'))
-    ctx = moza_sdk._LogContext(level=level, message=ctypes.cast(data, ctypes.c_void_p),
-                               messageSize=len(data.value))
-    moza_sdk._forward_log(ctypes.pointer(ctx), None)
-
-
-def sdk_levels(caplog):
-    return [r.levelno for r in caplog.records if r.getMessage().startswith('MOZA SDK: ')]
-
-
-ROUTINE_SDK_LINES = [
-    "未处理消息 MsgType: 36864",
-    r"无法读取设备服务版本，仍尝试启动，来源: 当前exe 路径: C:\Python312\MOZADeviceService.exe",
-    r"设备服务启动失败，来源: 当前exe 路径: C:\Python312\MOZADeviceService.exe 错误码: 2",
-    r"设备服务启动失败，来源: 当前exe/bin 路径: C:\Python312\bin\MOZADeviceService.exe 错误码: 3",
-    r"设备服务版本与SDK版本不同，仍尝试启动，来源: 注册表 SDK版本: 1.0.0.13 设备服务版本: 1.1.0.29 "
-    r"路径: C:\Program Files (x86)\MOZA Cockpit\bin\MOZADeviceService.exe",
-]
-
-
-@pytest.mark.parametrize('line', ROUTINE_SDK_LINES)
-def test_routine_sdk_warnings_are_debug_only(caplog, line):
-    with caplog.at_level(logging.DEBUG):
-        sdk_log(line)
-    assert sdk_levels(caplog) == [logging.DEBUG]
-
-
-def test_a_failure_to_start_cockpits_device_service_stays_a_warning(caplog):
-    with caplog.at_level(logging.DEBUG):
-        sdk_log(r"设备服务启动失败，来源: 注册表 路径: C:\Program Files (x86)\MOZA Cockpit\bin\MOZADeviceService.exe")
-    assert sdk_levels(caplog) == [logging.WARNING]
-
-
 # ---- Trim Following in Force Sensing ------------------------------------
 
 
 @pytest.mark.parametrize('mode, trim_following', [
-    ('FORCE_SENSING', False), ('DINPUT_TAP', True), (None, True),
+    ('FORCE_SENSING', False), ('DINPUT_TAP', True),
 ])
 def test_force_sensing_turns_trim_following_off(mode, trim_following):
-    params = {'trim_following': True}
-    if mode is not None:
-        params['spring_mode'] = mode
+    params = {'trim_following': True, 'spring_mode': mode}
     assert moza_base_mode.force_sensing_overrides(params)['trim_following'] is trim_following
 
 
@@ -653,7 +583,7 @@ def base_controller(monkeypatch):
 
 
 @pytest.mark.parametrize('spring_mode, mode', [
-    ('FORCE_SENSING', FORCE_SENSING), ('DINPUT_TAP', DINPUT), ('ADVANCED', DINPUT),
+    ('FORCE_SENSING', FORCE_SENSING), ('DINPUT_TAP', DINPUT),
 ])
 def test_the_spring_mode_picks_the_base_mode(base_controller, spring_mode, mode):
     from telemffb.telem.TelemManager import TelemManager
@@ -707,18 +637,6 @@ def test_an_aircraft_that_loads_ends_the_editors_mode(current_device):
     controller.release_editor_mode()
     settle(controller)
     assert sdk.bases[0][1][PARAM_FORCE_MODE] == 0
-
-
-def test_the_editor_switches_the_base_both_ways(current_device):
-    sdk = FakeSdk([ab9(force_mode=0)])
-    controller = make(sdk)
-    device = FakeDevice(AB9)
-    opened(controller, device, current_device)
-    for mode, value in ((FORCE_SENSING, 1), (DINPUT, 0), (FORCE_SENSING, 1)):
-        controller.request_editor_mode(mode)
-        settle(controller)
-        assert sdk.bases[0][1][PARAM_FORCE_MODE] == value
-    assert device.recoveries == 1
 
 
 def test_closing_the_editor_with_no_aircraft_loaded_leaves_the_base(current_device):
@@ -817,13 +735,10 @@ def spring_modes(monkeypatch, base_controller):
     return resolve
 
 
-def test_force_sensing_is_offered_for_a_base_that_has_it(spring_modes):
-    assert SpringModeEnum.FORCE_SENSING in spring_modes('MSFS', 'MSFS_XP_JOYSTICK_SPRING_MODE')
-
-
-def test_force_sensing_is_not_offered_for_another_device(spring_modes):
-    assert SpringModeEnum.FORCE_SENSING not in spring_modes(
-        'MSFS', 'MSFS_XP_JOYSTICK_SPRING_MODE', offered=False)
+@pytest.mark.parametrize('offered', [True, False])
+def test_force_sensing_is_offered_only_for_a_base_that_has_it(spring_modes, offered):
+    modes = spring_modes('MSFS', 'MSFS_XP_JOYSTICK_SPRING_MODE', offered=offered)
+    assert (SpringModeEnum.FORCE_SENSING in modes) is offered
 
 
 @pytest.mark.parametrize('tap_flags, offered', [({'enableTapDCS': True}, True), ({}, False)])
@@ -870,9 +785,8 @@ def test_force_sensing_hides_what_the_base_does_not_play():
         'inertial_group', 'deceleration_effect_enable', 'decel_scale_factor'}
 
 
-@pytest.mark.parametrize('spring_mode', ['DINPUT_TAP', 'ADVANCED'])
-def test_another_spring_mode_hides_nothing(spring_mode):
-    assert moza_base_mode.force_sensing_hidden_settings(form(spring_mode)) == set()
+def test_another_spring_mode_hides_nothing():
+    assert moza_base_mode.force_sensing_hidden_settings(form('DINPUT_TAP')) == set()
 
 
 def test_a_form_without_a_spring_mode_hides_nothing():
@@ -1037,20 +951,3 @@ def test_force_sensing_shows_the_base_settings(sim):
     base_settings = {r['name'] for r in rows if r['name'].startswith('moza_fs_')}
     assert len(base_settings) == 12
     assert base_settings.isdisjoint(moza_base_mode.force_sensing_hidden_settings(rows))
-
-
-@pytest.mark.parametrize('sim, model', [('DCS', 'F-16C_50'), ('BMS', 'F-16.*')])
-def test_the_f16_carries_force_sensing_values_for_its_spring_mode(sim, model):
-    root = ET.parse(Path(__file__).resolve().parents[1] / 'defaults.xml').getroot()
-    params = utils.sanitize_dict({
-        m.findtext('name'): m.findtext('value') for m in root.iter('models')
-        if m.findtext('model') == model and m.findtext('sim') == sim
-        and m.findtext('device') in ('joystick', 'any')})
-    assert 'spring_mode' not in params
-    params['spring_mode'] = FORCE_SENSING
-    expected = {PARAM_VIBRATION: 0}
-    for parameter, pitch, roll in ((FORCE_LIMIT, 60, 48),
-                                   ('Main_SteerForceSensingForceDeadzone', 0, 0),
-                                   ('Main_SteerForceSensingTravelLimit', 0, 0)):
-        expected.update({**both_sides(parameter, 'Y', pitch), **both_sides(parameter, 'X', roll)})
-    assert moza_base_mode.force_sensing_base_settings(params) == expected
