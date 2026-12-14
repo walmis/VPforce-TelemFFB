@@ -616,6 +616,13 @@ def merge_preview(sim: str, full_name: str, user_pattern: str, curated_pattern: 
     return _resolver().merge_preview(sim, full_name, user_pattern, curated_pattern)
 
 
+def compare_profiles(sim: str, pattern: str, cls: str, profile_a: str, profile_b: str,
+                     instance_device: str = '') -> list[dict]:
+    """Every setting of one aircraft pattern as two of its profiles resolve
+    it for one device; see the resolver."""
+    return _resolver().compare_profiles(sim, pattern, cls, profile_a, profile_b, instance_device)
+
+
 def curated_rows_for_fingerprint(sim: str, pattern: str) -> list:
     """The shipped pattern's settings and overrides as plain tuples, for
     match_history.fingerprint(). Notes are left out.

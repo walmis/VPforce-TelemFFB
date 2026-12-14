@@ -61,7 +61,9 @@ def describe(value: str) -> str:
             points = sum(len(c.get("points", [])) for c in curves)
             return (f"1 curve, {points} points" if len(curves) == 1
                     else f"{len(curves)} curves, {points} points")
-        return f"{len(curves)} entries" if isinstance(curves, list) else "structured value"
+        if isinstance(curves, list):
+            return "1 entry" if len(curves) == 1 else f"{len(curves)} entries"
+        return "structured value"
     return value[:37] + "..."
 
 

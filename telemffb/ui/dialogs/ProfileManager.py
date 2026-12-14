@@ -32,6 +32,7 @@ import telemffb.globals as G
 from telemffb import utils
 from telemffb.SettingsManager import SettingsManager
 from telemffb.ui.generated.Ui_ProfileManagerDialog import Ui_ProfileManagerDialog
+from telemffb.ui.dialogs.ProfileCompareDialog import ProfileCompareDialog
 from telemffb.ui.dialogs.ProfileImportDialog import ProfileImportDialog
 from telemffb.ui.dialogs.NewAircraftWizard import NewAircraftWizard
 from telemffb.utils import dbprint
@@ -103,6 +104,8 @@ class ProfileManagerDialog(QDialog, Ui_ProfileManagerDialog):
         self.pb_Clone.clicked.connect(self.on_clone_clicked)
         self.pb_Activate.clicked.connect(self.on_activate_clicked)
         self.pb_Edit.clicked.connect(self.on_edit_clicked)
+        self.pb_Compare.clicked.connect(self.on_compare_clicked)
+        self.pb_Compare.setEnabled(False)
         self.pb_Rename.clicked.connect(self.on_rename_clicked)
 
         self.pb_newAircraft.clicked.connect(self.on_new_wizard_clicked)
@@ -392,6 +395,11 @@ class ProfileManagerDialog(QDialog, Ui_ProfileManagerDialog):
                 make_active_action.triggered.connect(lambda: self.make_active_profile(item))
                 menu.addAction(make_active_action)
 
+        if self._compare_request():
+            compare_action = QAction("Compare profiles", self)
+            compare_action.triggered.connect(self.on_compare_clicked)
+            menu.addAction(compare_action)
+
         if type == "user":
             export_action = QAction("Export selection to file", self)
             export_action.triggered.connect(self.export_selected_profile)
@@ -426,7 +434,7 @@ class ProfileManagerDialog(QDialog, Ui_ProfileManagerDialog):
 
     def on_tree_item_selected(self):
         selected_item = self.treeWidget.selectedItems()
-
+        self.pb_Compare.setEnabled(self._compare_request() is not None)
 
         if selected_item:
             # any item(s) are selected
@@ -1060,6 +1068,37 @@ class ProfileManagerDialog(QDialog, Ui_ProfileManagerDialog):
         G.main_window.load_single_offline_model(sim, cls, model, profile)
         self.hide()
 
+
+    def _compare_request(self):
+        """(sim, class, pattern, profile A, profile B) for the selection, or
+        None.  Two selected profiles of one aircraft compare with each other;
+        one selected profile compares with the aircraft's active profile, or
+        with its first other profile when the selected one is active."""
+        selected = self.treeWidget.selectedItems()
+        if not 1 <= len(selected) <= 2:
+            return None
+        if any(self.get_metadata(i, 'type') not in ('user', 'default') for i in selected):
+            return None
+        first = selected[0]
+        sim, cls, pattern = (self.get_metadata(first, k) for k in ('sim_name', 'cls_name', 'aircraft_name'))
+        profile_a = self.get_metadata(first, 'profile_name')
+        if len(selected) == 2:
+            second = selected[1]
+            if (sim, cls, pattern) != tuple(self.get_metadata(second, k)
+                                            for k in ('sim_name', 'cls_name', 'aircraft_name')):
+                return None
+            return sim, cls, pattern, profile_a, self.get_metadata(second, 'profile_name')
+        others = [p for p in xmlutils.get_available_profiles(sim, cls, pattern) if p != profile_a]
+        if not others:
+            return None
+        active = xmlutils.get_active_profile_for_model(sim, cls, pattern)
+        return sim, cls, pattern, profile_a, active if active in others else others[0]
+
+    def on_compare_clicked(self):
+        request = self._compare_request()
+        if request is None:
+            return
+        ProfileCompareDialog(*request, parent=self).exec()
 
     def on_delete_clicked(self):
         """

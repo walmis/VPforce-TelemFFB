@@ -740,6 +740,52 @@ class ConfigResolver:
             'curated_notes': self.read_default_model_notes(sim, name, prefer_pattern=curated_pattern),
         }
 
+    def compare_profiles(self, sim: str, pattern: str, cls: str, profile_a: str, profile_b: str,
+                         instance_device: str = '') -> list[dict]:
+        """Every setting of one aircraft pattern as two of its profiles
+        resolve it for one device, in settings order.
+
+        Each entry holds ``name``, ``displayname``, ``grouping``,
+        ``datatype``, ``a`` and ``b`` (value with unit), ``own_a`` and
+        ``own_b`` (True where the profile stores the value, False where it
+        is inherited from the sim, class or built-in layers), and
+        ``differs``.  Values that are equal after unit conversion do not
+        differ.  Prerequisites are not applied, so a setting whose parent
+        is disabled is still listed; section headings are not.  The
+        built-in is the profile named ``Built-In``, which stores no values."""
+        def resolved(profile):
+            _, _, rows = self.resolve(sim, pattern, cls, instance_device, profile, apply_prereqs=False)
+            return {r['name']: r for r in rows if r.get('datatype') != 'group'}
+
+        side_a, side_b = resolved(profile_a), resolved(profile_b)
+        names = list(side_a)
+        names += [n for n in side_b if n not in side_a]
+        entries = []
+        for n in names:
+            ra, rb = side_a.get(n), side_b.get(n)
+            ref = ra or rb
+            a = self._value_with_unit(ra) if ra else None
+            b = self._value_with_unit(rb) if rb else None
+            entries.append({
+                'name': n,
+                'displayname': ref.get('displayname') or n,
+                'grouping': ref.get('grouping', ''),
+                'datatype': ref.get('datatype', ''),
+                'a': a,
+                'b': b,
+                'own_a': bool(ra) and ra.get('replaced') == 'Model (user)',
+                'own_b': bool(rb) and rb.get('replaced') == 'Model (user)',
+                'differs': (a is None) != (b is None) or not self._same_value(a, b),
+            })
+        entries.sort(key=lambda e: float((side_a.get(e['name']) or side_b[e['name']])['order']))
+        return entries
+
+    @staticmethod
+    def _value_with_unit(row) -> str:
+        """A resolved row's value with its unit; an empty value stays empty."""
+        value = row['value'] or ''
+        return value + (row['unit'] or '') if value else ''
+
     def _warn_collision(self, sim: str, name: str) -> None:
         if (sim, name) in self._shadow_logged:
             return
