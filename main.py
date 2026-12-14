@@ -41,11 +41,6 @@ Application Flow:
 import sys
 # import faulthandler
 # faulthandler.enable()
-
-# Before PyQt6 loads its older C++ runtime: MOZA_SDK.dll needs the newer one
-from telemffb.hw.msvc_runtime import prefer_system_runtime
-prefer_system_runtime()
-
 from PyQt6.QtGui import QIcon, QColor, QFont
 
 from telemffb.CmdLineArgs import CmdLineArgs

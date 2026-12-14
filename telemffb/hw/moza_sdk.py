@@ -24,10 +24,9 @@ needs is bound: listing the flight bases, opening one, reading and writing its
 parameters by name, and sending its commands (the FFB effect commands among
 them).
 
-The DLL needs a newer C++ runtime than the one PyQt6 bundles; see
-:mod:`telemffb.hw.msvc_runtime`.  The calls named ``*_sync`` and :meth:`read`
-and :meth:`write` wait for the base, so callers keep them off the main
-thread; :meth:`send` and :meth:`fetch` return at once.
+The calls named ``*_sync`` and :meth:`read` and :meth:`write` wait for the
+base, so callers keep them off the main thread; :meth:`send` and
+:meth:`fetch` return at once.
 """
 
 import ctypes
