@@ -1239,10 +1239,12 @@ class TestSwallowedForcesWarning:
         return harness._make_instance(spring_mode)
 
     def _run(self, spring_mode, tapped, di_guid=None,
-             started_first=False):
+             started_first=False, paused=False):
         import unittest.mock as mock
         import telemffb.globals as G
         case, inst = self._instance(spring_mode)
+        if paused:
+            inst._telem_data['SimPaused'] = 1
         with mock.patch.object(G, 'device_di_guid', di_guid, create=True):
             with mock.patch("telemffb.hw.ffb_tap.device_is_tapped",
                             return_value=tapped):
@@ -1284,9 +1286,9 @@ class TestTapNotCapturingWarning:
     started before TelemFFB, and the wrapper only engages when TelemFFB
     is already running."""
 
-    def _run(self, spring_mode, tapped, started_first=False):
+    def _run(self, spring_mode, tapped, started_first=False, paused=False):
         return TestSwallowedForcesWarning()._run(
-            spring_mode, tapped, started_first=started_first)
+            spring_mode, tapped, started_first=started_first, paused=paused)
 
     def test_tap_mode_without_a_tap_is_reported(self):
         inst = self._run("DINPUT_TAP", tapped=False)
@@ -1310,6 +1312,13 @@ class TestTapNotCapturingWarning:
         tap is working and the silence is the game's own."""
         inst = self._run("DINPUT_TAP", tapped=True)
         assert not inst._telem_data.get('error')
+
+    @pytest.mark.parametrize('mode', ["DINPUT_TAP", "FORCE_SENSING"])
+    def test_a_paused_sim_is_not_warned(self, mode):
+        """In a game's menus the device may not be opened yet; BMS loads
+        the aircraft there."""
+        assert self._run(mode, tapped=False)._telem_data.get("error")
+        assert not self._run(mode, tapped=False, paused=True)._telem_data.get("error")
 
     def test_other_modes_never_get_this_warning(self):
         """Only the mode that renders from the mirror can miss it."""

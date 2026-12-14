@@ -234,7 +234,13 @@ class FfbTapMixIn:
         game starts.  A tapped device whose game spring is merely STOPPED
         (the menus, a spring-less aircraft) is not this case - the device
         is in the mirror, and this stays silent.
+
+        Silent too while the sim is paused: in its menus a game may not have
+        opened the device yet (BMS loads the aircraft there, and opens a
+        MOZA base about a second later), so nothing is captured yet.
         """
+        if self.telem_data.get('SimPaused'):
+            return
         from telemffb.hw import ffb_tap
         if ffb_tap.device_is_tapped():
             return
