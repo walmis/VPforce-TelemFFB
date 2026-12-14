@@ -33,4 +33,8 @@ class TelemParserBase(ABC):
             Formatted telemetry data as bytes (typically key=value pairs)
         """
         ...
+
+    def close(self) -> None:
+        """Release what the parser holds open.  Called once, from the
+        listener's own thread, when the listener stops."""
     

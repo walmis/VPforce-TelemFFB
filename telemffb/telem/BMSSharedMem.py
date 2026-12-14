@@ -54,7 +54,7 @@ import struct
 import sys
 import time
 from typing import Optional, Dict, Any
-from threading import Lock
+from threading import RLock
 
 # Constants from FlightData.h
 FLIGHTDATA_VERSION = 118
@@ -638,7 +638,8 @@ class BMSSharedMemory:
         self.drawing_data_ptr = None
         self.ivibe_data_ptr = None
         
-        self._lock = Lock()
+        # reentrant: connect() calls disconnect() while holding it
+        self._lock = RLock()
         self._connected = False
         
         # String data caching
@@ -653,6 +654,8 @@ class BMSSharedMemory:
             bool: True if connection successful, False otherwise
         """
         with self._lock:
+            # a reconnect opens new handles: release the old ones first
+            self.disconnect()
             try:
                 # Open FlightData shared memory
                 self.flight_data_handle = self.kernel32.OpenFileMappingW(
@@ -740,9 +743,12 @@ class BMSSharedMemory:
                 
                 # Check if we have at least FlightData
                 self._connected = self.flight_data_ptr is not None
-                
+
                 if self._connected:
                     logger.info("Connected to BMS shared memory")
+                else:
+                    # release whatever areas did open
+                    self.disconnect()
 
                 return self._connected
                 
@@ -752,8 +758,11 @@ class BMSSharedMemory:
                 return False
     
     def disconnect(self):
-        """Disconnect from shared memory areas"""
+        """Disconnect from shared memory areas.  BMS's shared memory stays
+        alive, frozen at its last values, while any program holds it open,
+        so every area opened is closed here."""
         with self._lock:
+            held = self._holds_anything()
             # Unmap views
             if self.flight_data_ptr:
                 self.kernel32.UnmapViewOfFile(self.flight_data_ptr)
@@ -809,7 +818,15 @@ class BMSSharedMemory:
             self._cached_strings = {}
             
             self._connected = False
-            logger.info("Disconnected from BMS shared memory")
+            if held:
+                logger.info("Disconnected from BMS shared memory")
+
+    def _holds_anything(self) -> bool:
+        """Whether any shared memory area is open."""
+        return any((self.flight_data_ptr, self.flight_data2_ptr, self.osb_data_ptr,
+                    self.string_data_ptr, self.drawing_data_ptr, self.ivibe_data_ptr,
+                    self.flight_data_handle, self.flight_data2_handle, self.osb_data_handle,
+                    self.string_data_handle, self.drawing_data_handle, self.ivibe_data_handle))
     
     @property
     def is_connected(self) -> bool:

@@ -24,6 +24,9 @@ class NeverConnects:
     def connect(self):
         return False
 
+    def disconnect(self):
+        pass
+
 
 def bms_parser():
     """A BMSManager with just the connect machinery, no sim."""

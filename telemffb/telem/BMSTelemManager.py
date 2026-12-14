@@ -42,7 +42,7 @@ Usage:
 import logging
 import math
 import time
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, override
 
 from .BMSSharedMem import BMSSharedMemory, FlightData, FlightData2, IVibeData, LightBits, LightBits2, LightBits3, HsiBits
 from .TelemParserBase import TelemParserBase
@@ -184,9 +184,16 @@ class BMSManager(TelemParserBase):
 
         except Exception as e:
             logger.error(f"Error processing BMS data: {e}")
+            self.bms_memory.disconnect()
             self._connected = False
             return b""
-    
+
+    @override
+    def close(self) -> None:
+        """Close BMS's shared memory, so it goes away when BMS exits."""
+        self.bms_memory.disconnect()
+        self._connected = False
+
     def _try_connect(self) -> bool:
         """Try to connect to BMS shared memory"""
         if self._connection_attempts % 6 == 0:  # Log every 6th attempt (1 minute)

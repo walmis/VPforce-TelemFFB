@@ -53,18 +53,18 @@ release_version : bool = False
 release_version_str: str = "Vx.x.x"
 """Represents the current release version as a string in the format Vx.x.x."""
 
-beta_build : bool = False
+beta_build : bool = True
 """when True, build versions will use 'beta_build_str', will use a beta branded logo and will not look for updates"""
 
-beta_build_str: str = "Beta"
+beta_build_str: str = "Effect Limits - B3"
 
-dev_build : bool = False 
+dev_build : bool = False
 """when True, build versions will use 'dev_build_str', will use a dev branded logo and will not look for updates"""
 
 dev_userconfig: bool = True
 """will use/create userconfig.xml in root when True (dev_build must also be true)"""
 
-dev_build_str: str = "DEV_BUILD"
+dev_build_str: str = "Effect Limit B1"
 allow_multi_instance: bool = False
 """if true, will skip mutex lock checks and allow multiple instances to run simultaneously"""
 

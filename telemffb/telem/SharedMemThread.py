@@ -46,17 +46,25 @@ class SharedMemThread(threading.Thread):
     def run(self) -> None:
         self._run = True
 
-        while self._run:
+        try:
+            while self._run:
+                try:
+                    data: bytes
+                    data = self._telem_parser.process_packet(b"")
+                    if data:
+                        data = data.decode("utf-8")
+                        self._telem.submit_frame(data)
+                except Exception as e:
+                    logging.error(f"Error reading from shared memory: {e}")
+                    continue
+                time.sleep(0.05)
+        finally:
+            # Here rather than in quit(): a read may be in progress until
+            # the loop ends.
             try:
-                data: bytes
-                data = self._telem_parser.process_packet(b"")
-                if data:
-                    data = data.decode("utf-8")
-                    self._telem.submit_frame(data)
-            except Exception as e:
-                logging.error(f"Error reading from shared memory: {e}")
-                continue
-            time.sleep(0.05)
+                self._telem_parser.close()
+            except Exception:
+                logging.exception("Error closing the shared memory reader")
 
     def quit(self) -> None:
         if self._run:
