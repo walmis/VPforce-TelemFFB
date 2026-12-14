@@ -139,3 +139,42 @@ class TestTheListenerReleasesIt:
         parser.process_packet(b"")
         memory.disconnect.assert_called_once_with()
         assert not parser._connected
+
+
+class TestItConnectsOnlyWhileBmsRuns:
+    @pytest.mark.parametrize("running, connects", [(False, False), (True, True), (None, True)])
+    def test_connect(self, running, connects):
+        """None: the process list could not be read, so it tries as before."""
+        memory = mock.Mock()
+        memory.connect.return_value = True
+        from telemffb.telem.TelemManager import TelemManager
+        with mock.patch.object(TelemManager, "sim_process_running", return_value=running):
+            bms_parser(memory)._try_connect()
+        assert memory.connect.called is connects
+
+
+class TestSimProcessRunning:
+    def _processes(self, *names):
+        return [mock.Mock(info={'name': n}) for n in names]
+
+    def test_found_whatever_the_case(self):
+        from telemffb.telem.TelemManager import TelemManager
+        with mock.patch("telemffb.telem.TelemManager.psutil.process_iter",
+                        return_value=self._processes("explorer.exe", "FALCON BMS.EXE")):
+            assert TelemManager.sim_process_running("BMS") is True
+
+    def test_not_found(self):
+        from telemffb.telem.TelemManager import TelemManager
+        with mock.patch("telemffb.telem.TelemManager.psutil.process_iter",
+                        return_value=self._processes("explorer.exe", None)):
+            assert TelemManager.sim_process_running("BMS") is False
+
+    def test_unknown_when_the_list_cannot_be_read(self):
+        from telemffb.telem.TelemManager import TelemManager
+        with mock.patch("telemffb.telem.TelemManager.psutil.process_iter",
+                        side_effect=OSError("denied")):
+            assert TelemManager.sim_process_running("BMS") is None
+
+    def test_unknown_for_a_sim_without_a_process(self):
+        from telemffb.telem.TelemManager import TelemManager
+        assert TelemManager.sim_process_running("NOSUCHSIM") is None

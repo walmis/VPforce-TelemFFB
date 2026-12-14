@@ -1407,6 +1407,24 @@ class TelemManager(QObject, threading.Thread):
             src = self.currentDataSource.split('.', 1)[0].replace('2020', '')
         return src or None
 
+    @staticmethod
+    def sim_process_running(src: str) -> Optional[bool]:
+        """Whether the process of the sim with this 'src' tag is running.
+
+        :returns: ``None`` when it cannot be told: the sim is not in
+            _SIM_PROCESS_NAMES, or the process list could not be read.
+        """
+        process_names = TelemManager._SIM_PROCESS_NAMES.get(src)
+        if not process_names:
+            return None
+        names_lower = {n.lower() for n in process_names}
+        try:
+            return any((p.info['name'] or '').lower() in names_lower
+                       for p in psutil.process_iter(['name']))
+        except Exception as e:
+            logging.error(f"Process check for {src} failed ({e})")
+            return None
+
     def _check_sim_process(self) -> None:
         """Universal sim-exit detector, called periodically by the run() loop while
         telemetry is timed out.
@@ -1417,36 +1435,25 @@ class TelemManager(QObject, threading.Thread):
         requiring per-sim exit handling in each transport.
 
         Behaviour:
-        - Looks up the active sim's src tag in _SIM_PROCESS_NAMES.
-        - Uses psutil (cross-platform: Windows and Linux) to scan the process list.
+        - Looks up the active sim's process with sim_process_running().
         - If the sim process is still running, logs and returns — no action taken.
         - If the sim process is gone, calls notify_sim_exited() which stops FFB
           effects, clears aircraft state, and triggers a full listener restart.
-        - If psutil fails for any reason the check is skipped and the sim is assumed
-          to still be running (fail-safe — we never fire a false exit).
+        - If it cannot tell (sim not in the table, process list unreadable) the
+          sim is assumed to still be running, so it never fires a false exit.
         """
         if self._sim_exit_signaled:
             return
         src = self._loaded_sim()
         if not src:
             return
-        process_names = self._SIM_PROCESS_NAMES.get(src)
-        if not process_names:
-            return   # sim not in the table — skip check rather than risk a false exit
-        logging.debug(f"Process check: looking for {src} process ({', '.join(process_names)})")
-        try:
-            names_lower = {n.lower() for n in process_names}
-            running = any(
-                p.info['name'].lower() in names_lower
-                for p in psutil.process_iter(['name'])
-            )
-        except Exception as e:
-            logging.error(f"Process check for {src} failed ({e}); assuming still running")
-            return   # fail-safe: don't fire exit if we can't determine state
+        running = self.sim_process_running(src)
+        if running is None:
+            return   # unknown sim or unreadable process list: never fire a false exit
         if running:
             logging.debug(f"Process check: {src} is still running")
         else:
-            logging.info(f"Process check: {src} process not found ({process_names})— treating as sim exit")
+            logging.info(f"Process check: {src} process not found ({self._SIM_PROCESS_NAMES[src]})— treating as sim exit")
             self.notify_sim_exited(src)
 
     def _safe_call(self, what: str, fn) -> None:

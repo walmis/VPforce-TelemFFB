@@ -46,6 +46,7 @@ from typing import Optional, Dict, Any, List, override
 
 from .BMSSharedMem import BMSSharedMemory, FlightData, FlightData2, IVibeData, LightBits, LightBits2, LightBits3, HsiBits
 from .TelemParserBase import TelemParserBase
+from .TelemManager import TelemManager
 import telemffb.globals as G
 import telemffb.utils as utils
 from telemffb.utils import conversions as conv
@@ -199,7 +200,10 @@ class BMSManager(TelemParserBase):
         if self._connection_attempts % 6 == 0:  # Log every 6th attempt (1 minute)
             logger.info(f"Trying to connect to BMS shared memory...")
         try:
-            if self.bms_memory.connect():
+            # The shared memory outlives BMS while another program (another
+            # TelemFFB instance included) holds it open, frozen at the last
+            # flight; only a running BMS writes it.
+            if TelemManager.sim_process_running('BMS') is not False and self.bms_memory.connect():
                 self._connected = True
                 self._connection_attempts = 0
                 logger.info("Connected to BMS shared memory")
