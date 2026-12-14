@@ -284,7 +284,6 @@ class SettingsManager(QObject):
     MSFS_XP_HELI_JOYSTICK_SPRING_MODE = {
         SpringModeEnum.NOSPRING: "No Spring",
         SpringModeEnum.FORCETRIM: "Hardware Force Trim",
-        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_HELI_COLLECTIVE_SPRING_MODE = {
@@ -294,7 +293,6 @@ class SettingsManager(QObject):
 
     MSFS_XP_FT_ONLY_JOYSTICK_SPRING_MODE = {
         SpringModeEnum.FORCETRIM: "Force Trim",
-        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     MSFS_XP_FT_ONLY_COLLECTIVE_SPRING_MODE = {
@@ -363,7 +361,6 @@ class SettingsManager(QObject):
         SpringModeEnum.NONE: "None (Game Managed)",
         SpringModeEnum.DINPUT_TAP: "Game Managed (DirectInput Tap)",
         SpringModeEnum.CUSTOM: "Static Override w/ Hardware Trim",
-        SpringModeEnum.FORCE_SENSING: "MOZA Force Sensing",
     }
 
     DCS_HELI_PEDAL_SPRING_MODE = {
