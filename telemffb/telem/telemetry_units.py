@@ -124,7 +124,7 @@ TELEMETRY_UNITS: Dict[str, Optional[str]] = {
     "StallAoA": "deg", "StallFracL": PCT_OVER_100, "StallFracR": PCT_OVER_100, "StallFrac": PCT_OVER_100,
     "WarnAlpha": "deg", "Vle": "m/s", "Vfe": "m/s", "Vno": "m/s", "Vs": "m/s",
     "Vne": "m/s", "RefMaxIAS": "m/s", "RefMaxIAS_kt": "kt", "Vne_ms_calc": "m/s",
-    "Vne_kt": "kt", "Qvne": "Pa", "Qvc_gain": None, "Vc_kt": "kt", "Vso": "kt",
+    "Vne_kt": "kt", "Qvne": "Pa", "Qvc_gain": None, "Vc_kt": "kt", "Vso": "m/s",
     # attitude / position
     "AoA": "deg", "SideSlip": "deg", "VelRotBody": "deg/s", "Incidence": None,
     "Heading": "deg", "Pitch": "deg", "Roll": "deg",
@@ -202,6 +202,8 @@ SIM_UNIT_OVERRIDES: Dict[str, Dict[str, Optional[str]]] = {
     "IL2K": {"T": None},
     # BMS engine_rpm is percent of max, not an absolute rpm
     "BMS": {"RPM": "%"},
+    # the X-Plane plugin sends EngRPM as an absolute rpm, not percent of max
+    "XPLANE": {"EngRPM": "rpm"},
 }
 
 

@@ -273,9 +273,9 @@ class BaseTelemetryData:
     """
 
     Vso: Optional[float]
-    """Stall speed (Vs0 / Vs1) in knots.  
-    MSFS: Computed from DesignSpeed[2].  
-    XP: Read directly from X-Plane plugin dataref.  
+    """Full-flap stall speed (Vs0) in m/s.
+    XP: acf_Vso from the X-Plane plugin, converted from knots to m/s.
+    Other sims: not available (MSFS: use DesignSpeed[1]).
     """
 
     # -- Angles of attack / sideslip --
@@ -750,6 +750,7 @@ class BaseTelemetryData:
     MSFS: GENERAL ENG PCT MAX RPM SimVar — list per engine.
     BMS: engine_rpm + engine_rpm2 — list RPM %.
     IL2: not available (use RPM field instead).
+    XP: the X-Plane plugin sends absolute RPM per engine, not percent.
     """
 
     ThrottlePct: Optional[List[float]]
