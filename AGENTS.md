@@ -311,7 +311,7 @@ effect.stop()  # Frees device resource
 
 ## Dependencies & External Integrations
 
-**Runtime** (`requirements.txt`): `pyqt6==6.9.1`, `pysimconnect` (custom fork at github.com/walmis/pysimconnect — rolling `master.zip`), `libusb1`, `numpy==2.3.0`, `akima`, `pyqtgraph==0.14.0` (the Monitor plot window; it imports QtOpenGL and QtOpenGLWidgets unconditionally, so the spec no longer excludes them, and the spec excludes `scipy`, which pyqtgraph only imports under guards), `psutil`, `stransi`, `pygetwindow`, `configobj`.
+**Runtime** (`requirements.txt`): `pyqt6==6.12.1`, `pysimconnect` (custom fork at github.com/walmis/pysimconnect — rolling `master.zip`), `libusb1`, `numpy==2.3.0`, `akima`, `pyqtgraph==0.14.0` (the Monitor plot window; it imports QtOpenGL and QtOpenGLWidgets unconditionally, so the spec no longer excludes them, and the spec excludes `scipy`, which pyqtgraph only imports under guards), `psutil`, `stransi`, `pygetwindow`, `configobj`.
 **Development/Testing** (`requirements-dev.txt`, which pulls in the runtime `requirements.txt` via `-r`): `pytest`, `pytest-cov`, `pytest-xdist` (for the `-n auto` parallel runs) — strict markers and warnings-as-errors configured in `pytest.ini`.
 **Bundled binaries**: `dll/hidapi.dll`, `simconnect/simconnect.dll`, `xplane-plugin/` (auto-installed).
 
