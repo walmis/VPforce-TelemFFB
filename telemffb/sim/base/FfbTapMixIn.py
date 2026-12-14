@@ -34,6 +34,10 @@ Works identically on VPforce hardware (raw-HID rendering) and generic
 DirectInput devices (DI bridge).  A distinct mode and effect from IL-2
 Korea's native ffbdevice-records source (spring mode TELEM /
 il2_ffb_spring) - the two never run together.
+
+Spring mode FORCE_SENSING ('MOZA Force Sensing') needs the tap the same
+way: the base provides its own feel and plays only vibrations, so of the
+game's effects only the periodic ones are rendered.
 """
 
 import logging
@@ -102,6 +106,11 @@ class FfbTapMixIn:
         # renders its own device's mirror block - see
         # FfbTapReader._select_device.
         if not (self.is_joystick() or self.is_pedals()):
+            return False
+        if self.spring_mode_is(SpringModeEnum.FORCE_SENSING):
+            self.effects['ffb_tap_spring'].stop()
+            self._ffb_tap_game_effects()
+            self._warn_if_tap_is_missing(mode_name="MOZA Force Sensing")
             return False
         if not self.spring_mode_is(SpringModeEnum.DINPUT_TAP):
             self.effects['ffb_tap_spring'].stop()
@@ -242,7 +251,7 @@ class FfbTapMixIn:
         self.flag_error(
             f"Spring mode is '{mode_name}', but the "
             "DirectInput Tap is not capturing this game's force feedback "
-            "for this device, so there is no game spring to render.  If "
+            "for this device, so there is none of it to render.  If "
             "the game was started before TelemFFB, restart the game - the "
             "tap only engages when TelemFFB is already running.  Otherwise "
             "check that the tap is installed and enabled for this sim and "
@@ -326,6 +335,8 @@ class FfbTapMixIn:
                 logging.info(f"DirectInput tap: game effect type "
                              f"{effect_type} is not renderable; dropping it")
                 self._tap_unsupported_logged = True
+            return False
+        if suffix != 'periodic' and self.spring_mode_is(SpringModeEnum.FORCE_SENSING):
             return False
         return getattr(self, f'tap_effect_{suffix}')
 

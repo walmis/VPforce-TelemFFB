@@ -821,6 +821,16 @@ class TestTapGameEffectsMode:
         self._frame(inst, self._state(reset_count=1))
         assert 'tap_game_1_1' not in case.mock_effects.dict
 
+    def test_force_sensing_renders_only_the_games_vibrations(self):
+        case, inst = self._make_instance()
+        inst.spring_mode = "FORCE_SENSING"
+        self._frame(inst, self._state(
+            self._fx(1, 1, constant_magnitude=0.5),
+            self._fx(2, 4, periodic_magnitude=0.5, periodic_freq=20.0)))
+        assert case.mock_effects.dict['tap_game_2_4'].started
+        assert 'tap_game_1_1' not in case.mock_effects.dict
+        assert not case.mock_effects.dict['ffb_tap_spring'].started
+
     def test_mode_change_tears_down(self):
         case, inst = self._make_instance()
         self._frame(inst, self._state(self._fx(1, 1, constant_magnitude=0.5)))

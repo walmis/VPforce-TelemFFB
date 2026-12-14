@@ -37,6 +37,9 @@ from telemffb.utils import dbprint
 import telemffb.xmlutils as xmlutils
 from telemffb import match_history
 from telemffb.hw.ffb_rhino import HapticEffect
+from telemffb.hw.moza_base_mode import (DINPUT, FORCE_SENSING, MozaBaseModeController,
+                                        base_mode_settings_changed, force_sensing_base_settings,
+                                        force_sensing_overrides, force_sensing_selected)
 from telemffb.sim import aircrafts_dcs, aircrafts_il2, aircrafts_msfs_xp
 from telemffb.sim.BaseTelemetryData import BaseTelemetryData
 from telemffb.telem.SimConnectManager import SimConnectManager, RUNTIME_SOURCE_OVERRIDE
@@ -152,8 +155,29 @@ def resolve_aircraft_config(the_sim, aircraft_name, input_modeltype='', device_t
             logging.debug(f"Got from Settings Manager: {k} : {vu}")
         else:
             logging.debug(f"Ignoring blank setting from Settings Manager: {k} : {vu}")
-    params = utils.sanitize_dict(params)
+    params = force_sensing_overrides(utils.sanitize_dict(params))
     return params, cls_name, pattern, active_profile
+
+
+def follow_editor_base_mode(the_sim, aircraft_name, input_modeltype='', active_profile=None):
+    """Put a MOZA base with Force Sensing in the mode the aircraft in the
+    offline settings editor asks for.
+
+    Offline, telemetry is paused and no aircraft loads, so the base would
+    otherwise keep the last loaded aircraft's mode while the user picks a
+    spring mode, and the effect preview would play in that mode.  The
+    editor's mode holds until the editor closes
+    (``MozaBaseModeController.release_editor_mode``).
+    """
+    if not MozaBaseModeController.instance().offered():
+        return
+    try:
+        params, *_ = resolve_aircraft_config(the_sim, aircraft_name, input_modeltype,
+                                             active_profile=active_profile)
+    except Exception:
+        logging.exception("MOZA base: could not resolve the edited aircraft's settings")
+        return
+    TelemManager._handle_base_mode(params, editor=True)
 
 
 def build_aircraft(data_source, aircraft_name, device_type=None, cls_name='',
@@ -828,6 +852,7 @@ class TelemManager(QObject, threading.Thread):
         Aircraft_Class = self._resolve_aircraft_class(aircraft_info, cls_name, params)
 
         self._handle_device_selection(aircraft_name, params)
+        self._handle_base_mode(params)
         vpconf_pushed = self._handle_vpconf_setup(params)
         self._handle_command_runner(params)
         self._handle_configurator_overrides(params, vpconf_pushed=vpconf_pushed)
@@ -973,6 +998,23 @@ class TelemManager(QObject, threading.Thread):
             upload_vpconf_profile(global_path, HapticEffect.device.serial)
             return True
         return False
+
+    @staticmethod
+    def _handle_base_mode(params, editor=False):
+        """Put a MOZA base with Force Sensing in the mode the aircraft's spring
+        mode asks for: Force Sensing for 'MOZA Force Sensing', with the base
+        settings the aircraft overrides, DirectInput for any other.
+        ``editor`` asks for the aircraft in the offline settings editor
+        rather than the loaded one."""
+        if 'spring_mode' not in params:
+            return
+        selected = force_sensing_selected(params)
+        controller = MozaBaseModeController.instance()
+        request = controller.request_editor_mode if editor else controller.request_mode
+        request(FORCE_SENSING if selected else DINPUT, force_sensing_base_settings(params))
+        if selected and not controller.offered():
+            logging.warning("Spring mode is 'MOZA Force Sensing', but the device in use is not a "
+                            "MOZA base with Force Sensing: TelemFFB renders no spring for it")
 
     def _handle_command_runner(self, params):
         """Handle command runner execution for the aircraft."""
@@ -1151,6 +1193,8 @@ class TelemManager(QObject, threading.Thread):
             # the swap must not wait for the next aircraft change
             if 'joystick_device' in updated_params:
                 self._handle_device_selection(aircraft_name, params)
+            if base_mode_settings_changed(updated_params):
+                self._handle_base_mode(params)
 
             vpconf_pushed = self._handle_vpconf_setup(params)
             self._handle_command_runner(params)

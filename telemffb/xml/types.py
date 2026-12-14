@@ -23,6 +23,7 @@ class DefaultsEntry(TypedDict):
     info: str
     sliderfactor: str
     device_text: str
+    effecttype: NotRequired[str]
     indent: int
     prior_value: NotRequired[str]
     prior_unit: NotRequired[str]
@@ -46,6 +47,7 @@ class PartialDefaultsEntry(TypedDict, total=False):
     info: str
     sliderfactor: str
     device_text: str
+    effecttype: str
     indent: int
     prior_value: str
     prior_unit: str
