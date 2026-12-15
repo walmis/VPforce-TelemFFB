@@ -125,15 +125,18 @@ class SettingsManager(QObject):
             label_dict = {k: v for k, v in label_dict.items() if k not in dropped}
         return label_dict
 
+    def tap_captures_in(self, sim: str) -> bool:
+        """Whether the tap captures in this sim (see TAP_SIM_KEYS)."""
+        from telemffb.tap.tap_install import SIMS_BY_KEY
+        from telemffb.tap.tap_reconcile import tap_captures
+        return any(tap_captures(SIMS_BY_KEY[key], G.system_settings)
+                   for key in self.TAP_SIM_KEYS.get(sim, ()))
+
     def tap_mode_offered(self):
         """Whether the tap captures in the current sim (see TAP_SIM_KEYS):
         the gate for the tap spring mode and for the tap settings groups."""
         try:
-            from telemffb.tap.tap_install import SIMS_BY_KEY
-            from telemffb.tap.tap_reconcile import tap_captures
-            return any(
-                tap_captures(SIMS_BY_KEY[key], G.system_settings)
-                for key in self.TAP_SIM_KEYS.get(self.current_sim, ()))
+            return self.tap_captures_in(self.current_sim)
         except Exception:
             # settings display must never break on tap plumbing; offer the
             # mode rather than hide a configured one

@@ -74,11 +74,13 @@ class XmlConfigManager:
     """
 
     def __init__(self, device: str, userconfig_path: str, defaults_path: str,
-                 hidden=None) -> None:
+                 hidden=None, shipped_default=None) -> None:
         self._store = XmlStore(device, userconfig_path, defaults_path)
-        # ``hidden``: optional application-policy predicate, forwarded to
-        # the resolver (see ConfigResolver.__init__).  Default permissive.
-        self._resolver = ConfigResolver(self._store, hidden=hidden)
+        # ``hidden`` and ``shipped_default``: optional application
+        # policies, forwarded to the resolver (see ConfigResolver.__init__).
+        # Default permissive.
+        self._resolver = ConfigResolver(self._store, hidden=hidden,
+                                        shipped_default=shipped_default)
         self._writer = ConfigWriter(self._store, self._resolver)
 
     @property

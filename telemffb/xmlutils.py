@@ -45,6 +45,7 @@ Module-level globals are synced automatically with the internal manager::
 """
 from __future__ import annotations
 
+import logging
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Optional
 
@@ -124,6 +125,29 @@ def _setting_is_hidden(name: str) -> bool:
     return False
 
 
+def _shipped_default(sim: str, name: str, value: str):
+    """A shipped default the application replaces, or None.
+
+    Supplied to ConfigResolver (see its ``shipped_default`` parameter).
+    Game Managed (spring mode NONE) renders none of the game's forces
+    once the sim's DirectInput Tap captures them, so there the Tap's own
+    mode stands in for it.  A user's choice of Game Managed still holds:
+    only the shipped value is replaced.
+    """
+    if name != 'spring_mode' or value != 'NONE':
+        return None
+    import telemffb.globals as G
+    mgr = getattr(G, 'settings_mgr', None)
+    if mgr is None:
+        return None
+    try:
+        captures = mgr.tap_captures_in(sim)
+    except Exception:
+        logging.exception("tap check for the default spring mode failed")
+        return None
+    return 'DINPUT_TAP' if captures else None
+
+
 def _get_mgr() -> tuple[XmlStore, ConfigResolver, ConfigWriter]:
     """Return the singleton (store, resolver, writer), recreating when paths change."""
     global _mgr
@@ -140,7 +164,8 @@ def _get_mgr() -> tuple[XmlStore, ConfigResolver, ConfigWriter]:
             # every read return nothing (the aircraft came back unknown
             # and the new-aircraft wizard fired).
             store.adopt_trees_from(_mgr[0])
-        resolver = ConfigResolver(store, hidden=_setting_is_hidden)
+        resolver = ConfigResolver(store, hidden=_setting_is_hidden,
+                                  shipped_default=_shipped_default)
         writer = ConfigWriter(store, resolver)
         _mgr = (store, resolver, writer)
     return _mgr

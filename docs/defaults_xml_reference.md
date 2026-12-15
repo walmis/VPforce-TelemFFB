@@ -50,6 +50,14 @@ it applies overrides from lowest to highest priority:
 A higher-priority layer wins for any setting it specifies; settings not present in a higher
 layer fall back down the chain.
 
+> **DirectInput Tap default.** Once layers 1 and 2 are merged, a shipped `spring_mode` of `NONE`
+> (Game Managed) resolves to `DINPUT_TAP` where the sim's DirectInput Tap captures (DCS, BMS,
+> IL-2, IL-2 Korea): with the Tap capturing, Game Managed renders none of the game's forces.
+> The substitution sits beneath the user layers, so a user's choice of Game Managed still holds.
+> It applies to a shipped sim or class default of `NONE` on any device, but not to layer 5: a
+> `<models>` row that ships `NONE` keeps Game Managed. The rule lives in `_shipped_default`
+> (`telemffb/xmlutils.py`).
+
 ---
 
 ## Section: `<defaults>`

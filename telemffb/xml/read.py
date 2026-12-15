@@ -30,10 +30,17 @@ POLICY_GATED = ('device_group', 'joystick_device',
 class ConfigResolver:
     """Read-only query interface over parsed XML config trees."""
 
-    def __init__(self, store: XmlStore, hidden=None) -> None:
+    def __init__(self, store: XmlStore, hidden=None, shipped_default=None) -> None:
         """``hidden`` is an optional predicate, ``name -> bool``, asked
         about the settings in POLICY_GATED: True drops the row from
         every read, here and in the cascade below.
+
+        ``shipped_default`` is an optional callable, ``(sim, name, value)
+        -> value or None``, asked about each setting once the shipped sim
+        and class layers are merged: a value it returns replaces the
+        shipped one.  Replaced there, beneath the user's layers, so a
+        user's own choice still wins and the form compares a choice
+        against the replaced value.
 
         Injected rather than imported: whether a setting applies can
         depend on application state this layer knows nothing about (the
@@ -44,6 +51,7 @@ class ConfigResolver:
         """
         self._store = store
         self._hidden = hidden
+        self._shipped_default = shipped_default
         self._shadow_logged: set = set()   # (sim, aircraft) already warned about
         self._pattern_logged: dict = {}    # (sim, aircraft) -> pattern last logged
 
@@ -102,6 +110,7 @@ class ConfigResolver:
                 defaultdata = xmmerge.remove_dicts_by_names(defaultdata, removal_data)
             if craftresult:
                 defaultdata = xmmerge.update_default_data_with_craft_result(defaultdata, craftresult)
+        self._apply_shipped_defaults(defaultdata, sim)
 
         # Layer 3: user sim overrides
         user_sim = self.read_user_sim_data(sim, dev)
@@ -143,6 +152,15 @@ class ConfigResolver:
             final = xmmerge.eliminate_no_prereq(defaultdata)
 
         return model_class, pattern, sorted(final, key=lambda x: float(x['order']))
+
+    def _apply_shipped_defaults(self, data: list[DefaultDataRow], sim: str) -> None:
+        """Let the application replace shipped defaults (see __init__)."""
+        if self._shipped_default is None:
+            return
+        for row in data:
+            value = self._shipped_default(sim, row['name'], row['value'])
+            if value is not None:
+                row['value'] = value
 
     # ── Read operations ───────────────────────────────────────
 
