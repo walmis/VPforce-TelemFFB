@@ -71,7 +71,7 @@ allow_multi_instance: bool = False
 restart_requested: bool = False
 """set by utils.request_restart(): the exit cleanup starts TelemFFB again once it has let go of everything"""
 
-dinput_bridge_min_version: str = "0.9.6"
+dinput_bridge_min_version: str = "0.9.7.4"
 """Oldest DInput bridge build this TelemFFB accepts, as the bridge's own
 'x.y.z' version string ('' disables the check)."""
 
