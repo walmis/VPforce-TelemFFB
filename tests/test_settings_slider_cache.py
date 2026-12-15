@@ -12,7 +12,6 @@ The real SettingsLayout.__init__ reads XML and settings globals, so this
 drives the unbound methods on a plain QGridLayout standing in for it.
 """
 import os
-from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QWidget
 
 from telemffb.ui.widgets.SettingsLayout import SettingsLayout
+from telemffb.utils import LiveValueTranslator
 from telemffb.ui.widgets.custom_widgets import NoWheelSlider, NoWheelNumberSlider
 
 pytestmark = pytest.mark.unit
@@ -32,10 +32,15 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def live_keys(monkeypatch):
+    monkeypatch.setattr(LiveValueTranslator, 'readout_dict', {'max_elevator_coeff': '_pct_max_e'})
+    monkeypatch.setattr(LiveValueTranslator, 'text_dict', {'fly_through_deadzone': '_measure'})
+
+
 def _stand_in_layout():
     host = QWidget()
     layout = QGridLayout(host)
-    layout.mainwindow = SimpleNamespace(N_SLIDER_LIVE_KEYS={'max_elevator_coeff': '_pct_max_e'})
     layout.repaint_active_settings = lambda: None
     layout._iter_layout_widgets = SettingsLayout._iter_layout_widgets
     layout._clear_sub_layout = lambda sub: SettingsLayout._clear_sub_layout(layout, sub)
@@ -102,3 +107,29 @@ def test_paint_leaves_preview_held_rows_green(qapp):
     held.setProperty(_PREVIEW_HELD, True)
     SettingsLayout._paint_active_settings(layout, ())
     assert held.handle_color == ACTIVE_GREEN
+
+
+def test_a_live_readout_slider_is_also_painted_as_active(qapp):
+    """A live-text slider (dfsld_, pct_float) is in both caches."""
+    from telemffb.ui.theme.tokens import ACTIVE_GREEN
+    host, layout = _stand_in_layout()
+    w = _add_rows(layout)
+    readout = NoWheelNumberSlider()
+    readout.setObjectName('dfsld_fly_through_deadzone')
+    sl_layout = QHBoxLayout()
+    sl_layout.addWidget(readout)
+    layout.addLayout(sl_layout, 3, 1)
+    SettingsLayout._rebuild_slider_caches(layout)
+    assert layout.live_text_sliders == [(readout, '_measure')]
+    assert readout in layout._active_setting_sliders
+    assert layout.live_key_sliders == [(w['sld_max_elevator_coeff'], '_pct_max_e')]
+    readout.setHandleText("4.3%")
+    SettingsLayout._paint_active_settings(layout, ('fly_through_deadzone',))
+    assert (readout.handle_color, readout.value_text) == (ACTIVE_GREEN, "4.3%")
+
+
+def test_live_readout_text(qapp):
+    from telemffb.MainWindow import MainWindow
+    assert MainWindow.live_readout(0.043) == "4.3%"
+    assert MainWindow.live_readout(0) == "0.0%"
+    assert MainWindow.live_readout(None) == ""

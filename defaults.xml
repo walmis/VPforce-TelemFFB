@@ -113,7 +113,7 @@
 		<pedals>true</pedals>
 		<collective>true</collective>
 		<trimwheel>true</trimwheel>
-		<validvalues>PropellerAircraft,TurbopropAircraft,JetAircraft,GliderAircraft,Helicopter,HPGHelicopter,SASHelicopter,FlyInsideHelicopter,CowanSimHelicopter,TaogH500Helicopter</validvalues>
+		<validvalues>PropellerAircraft,TurbopropAircraft,JetAircraft,GliderAircraft,Helicopter,HPGHelicopter,SASHelicopter,FlyInsideHelicopter,CowanSimHelicopter,TaogH500Helicopter,FFBApiHelicopter</validvalues>
 	</defaults>
 	<defaults>
 		<grouping>Basic</grouping>
@@ -1653,7 +1653,7 @@
 		<parentgroup>basic</parentgroup>
 		<order>1231</order>
 		<name>ffb_api_cyclic_spring_gain</name>
-		<displayname>FFB API Cyclic Spring Gain</displayname>
+		<displayname>Cyclic Spring Gain</displayname>
 		<prereq>basic_group</prereq>
 		<info>Spring gain for the cyclic while the FFB API is driving it.&lt;br&gt;&lt;br&gt;The spring centre follows the trim actuator position the aircraft publishes; this sets how firmly it holds.</info>
 		<MSFS>true</MSFS>
@@ -1681,7 +1681,7 @@
 		<parentgroup>basic</parentgroup>
 		<order>1233</order>
 		<name>ffb_api_collective_spring_gain</name>
-		<displayname>FFB API Collective Spring Gain</displayname>
+		<displayname>Collective Spring Gain</displayname>
 		<prereq>basic_group</prereq>
 		<info>Spring gain for the collective while the FFB API is driving it.&lt;br&gt;&lt;br&gt;Also used to hold the lever when the aircraft advertises no collective trim system.</info>
 		<MSFS>true</MSFS>
@@ -1695,7 +1695,7 @@
 		<parentgroup>basic</parentgroup>
 		<order>1234</order>
 		<name>ffb_api_pedal_spring_gain</name>
-		<displayname>FFB API Pedal Spring Gain</displayname>
+		<displayname>Pedal Spring Gain</displayname>
 		<prereq>basic_group</prereq>
 		<info>Spring gain for the pedals while the FFB API is driving them.&lt;br&gt;&lt;br&gt;Defaults to 0 (no pedal spring), matching the stock MSFS helicopter setting - raise it to follow published pedal trim.</info>
 		<MSFS>true</MSFS>
@@ -1726,7 +1726,7 @@
 		<parentgroup>basic</parentgroup>
 		<order>1236</order>
 		<name>ffb_api_tr_spring_gain</name>
-		<displayname>FFB API Trim Release Damper</displayname>
+		<displayname>Trim Release Damper</displayname>
 		<prereq>basic_group</prereq>
 		<info>Spring gain while the aircraft reports its trim actuator unclutched (L:FFB_&lt;CONTROL&gt;_TR_ON).&lt;br&gt;&lt;br&gt;Acts as a dampening force while the control is free to reposition.</info>
 		<MSFS>true</MSFS>
@@ -1736,46 +1736,76 @@
 		<validvalues>0,100</validvalues>
 	</defaults>
 	<defaults>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1237</order>
 		<name>ffb_api_fly_through_deadzone</name>
-		<displayname>FFB API Fly Through Deadzone</displayname>
+		<displayname>Fly Through Deadzone</displayname>
 		<prereq>basic_group</prereq>
-		<info>Deviation from the published trim position required to report a fly-through condition to the aircraft.</info>
+		<info>Deviation from the trim position at which fly-through is reported to the aircraft. With Fly Through Force Mode on: device force.&lt;br&gt;&lt;br&gt;Green while the measured value is above it.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
 		<collective>true</collective>
 		<pedals>true</pedals>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1238</order>
 		<name>ffb_api_fly_through_release_deadzone</name>
-		<displayname>FFB API Fly Through Release Deadzone</displayname>
+		<displayname>Fly Through Release Deadzone</displayname>
 		<prereq>basic_group</prereq>
-		<info>Deviation below which an active fly-through condition is cleared.&lt;br&gt;&lt;br&gt;Smaller than the trigger deadzone, giving hysteresis so a control resting near the threshold does not chatter.</info>
+		<info>Deviation below which fly-through clears. With Fly Through Force Mode on: device force. Set it below Fly Through Deadzone.&lt;br&gt;&lt;br&gt;Green while the measured value is below it. Flickering at rest: the value is too low.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
 		<collective>true</collective>
 		<pedals>true</pedals>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
 		<datatype>bool</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
-		<order>1239</order>
+		<order>1239.3</order>
 		<name>ffb_api_individual_fly_through</name>
-		<displayname>FFB API Per-Axis Fly Through</displayname>
-		<prereq>basic_group</prereq>
+		<displayname>Per-Axis Fly Through</displayname>
+		<prereq>ffb_api_options_group</prereq>
 		<info>Detect fly-through separately for cyclic pitch and roll.&lt;br&gt;&lt;br&gt;Disable on hardware that cannot cleanly separate the two axes - detection is then per control and mirrored onto both axis variables.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
+	</defaults>
+	<defaults>
+		<datatype>group</datatype>
+		<grouping>FFB API</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>1239</order>
+		<name>ffb_api_options_group</name>
+		<displayname>FFB API Options</displayname>
+		<prereq>basic_group</prereq>
+		<info>Fly-through detection and axis sign options.</info>
+		<MSFS>true</MSFS>
+		<joystick>true</joystick>
+		<collective>true</collective>
+		<pedals>true</pedals>
+	</defaults>
+	<defaults>
+		<datatype>bool</datatype>
+		<grouping>FFB API</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>1239.2</order>
+		<name>ffb_api_fly_through_force_mode</name>
+		<displayname>Fly Through Force Mode</displayname>
+		<prereq>ffb_api_options_group</prereq>
+		<info>Compare the fly-through deadzones with device force instead of deviation from the trim position.&lt;br&gt;&lt;br&gt;Requires force telemetry (VPforce hardware only). Other devices: deviation is used and an error is shown.</info>
+		<MSFS>true</MSFS>
+		<joystick>true</joystick>
+		<collective>true</collective>
+		<pedals>true</pedals>
 	</defaults>
 	<defaults>
 		<effecttype>spring</effecttype>
@@ -1809,10 +1839,10 @@
 		<datatype>bool</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
-		<order>1241</order>
+		<order>1239.4</order>
 		<name>ffb_api_invert_cyclic_pitch</name>
-		<displayname>FFB API Invert Cyclic Pitch Trim</displayname>
-		<prereq>basic_group</prereq>
+		<displayname>Invert Cyclic Pitch Trim</displayname>
+		<prereq>ffb_api_options_group</prereq>
 		<info>Invert the sign of the published cyclic pitch trim position.&lt;br&gt;&lt;br&gt;The API convention is positive = nose-up; use this if the spring centre moves the wrong way.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
@@ -1821,10 +1851,10 @@
 		<datatype>bool</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
-		<order>1242</order>
+		<order>1239.5</order>
 		<name>ffb_api_invert_cyclic_roll</name>
-		<displayname>FFB API Invert Cyclic Roll Trim</displayname>
-		<prereq>basic_group</prereq>
+		<displayname>Invert Cyclic Roll Trim</displayname>
+		<prereq>ffb_api_options_group</prereq>
 		<info>Invert the sign of the published cyclic roll trim position.&lt;br&gt;&lt;br&gt;The API convention is positive = roll right.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
@@ -1833,10 +1863,10 @@
 		<datatype>bool</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
-		<order>1243</order>
+		<order>1239.6</order>
 		<name>ffb_api_invert_collective</name>
-		<displayname>FFB API Invert Collective Trim</displayname>
-		<prereq>basic_group</prereq>
+		<displayname>Invert Collective Trim</displayname>
+		<prereq>ffb_api_options_group</prereq>
 		<info>Invert the sign of the published collective trim position.&lt;br&gt;&lt;br&gt;Enabled by default: the API convention is positive = collective up, while TelemFFB's device axis reads +1 at full down.</info>
 		<MSFS>true</MSFS>
 		<collective>true</collective>
@@ -1845,11 +1875,23 @@
 		<datatype>bool</datatype>
 		<grouping>FFB API</grouping>
 		<parentgroup>basic</parentgroup>
-		<order>1244</order>
+		<order>1239.7</order>
 		<name>ffb_api_invert_pedals</name>
-		<displayname>FFB API Invert Pedal Trim</displayname>
-		<prereq>basic_group</prereq>
+		<displayname>Invert Pedal Trim</displayname>
+		<prereq>ffb_api_options_group</prereq>
 		<info>Invert the sign of the published pedal trim position.&lt;br&gt;&lt;br&gt;The API convention is positive = right pedal (yaw right).</info>
+		<MSFS>true</MSFS>
+		<pedals>true</pedals>
+	</defaults>
+	<defaults>
+		<datatype>button</datatype>
+		<grouping>FFB API</grouping>
+		<parentgroup>basic</parentgroup>
+		<order>1239.8</order>
+		<name>ffb_api_feet_on_button</name>
+		<displayname>Feet On Switch</displayname>
+		<prereq>ffb_api_options_group</prereq>
+		<info>Button pressed while the feet are on the pedals. When bound, it sets pedal fly-through in place of the fly-through deadzones: pressed = fly-through.&lt;br&gt;&lt;br&gt;Any device's button can be bound.</info>
 		<MSFS>true</MSFS>
 		<pedals>true</pedals>
 	</defaults>
@@ -2605,31 +2647,33 @@
 		<grouping>Basic</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1252</order>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<name>hands_on_deadzone</name>
 		<displayname>Hands On Deadzone</displayname>
 		<prereq>spring_mode.FORCETRIM.CNTR_FT</prereq>
 		<render_prereq>!handson_force_mode</render_prereq>
 		<enable_prereq>!local_disable_axis_control</enable_prereq>
-		<info>Distance required to trigger a hands-on condition</info>
+		<info>Distance required to trigger a hands-on condition&lt;br&gt;&lt;br&gt;Green while the stick deviation is above it.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
 		<grouping>Basic</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1254</order>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<name>hands_off_deadzone</name>
 		<displayname>Hands Off Deadzone</displayname>
 		<prereq>spring_mode.FORCETRIM.CNTR_FT</prereq>
 		<render_prereq>!handson_force_mode</render_prereq>
 		<enable_prereq>!local_disable_axis_control</enable_prereq>
-		<info>Distance at which hands-off resumes (set lower than hands-on)</info>
+		<info>Distance at which hands-off resumes (set lower than hands-on)&lt;br&gt;&lt;br&gt;Green while the stick deviation is below it. Flickering at rest: the value is too low.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
 		<grouping>Basic</grouping>
@@ -2641,7 +2685,7 @@
 		<prereq>spring_mode.FORCETRIM.CNTR_FT</prereq>
 		<render_prereq>handson_force_mode</render_prereq>
 		<enable_prereq>!local_disable_axis_control</enable_prereq>
-		<info>Force value to achieve hands-on detection</info>
+		<info>Force value to achieve hands-on detection&lt;br&gt;&lt;br&gt;Green while the stick force is above it.</info>
 		<MSFS>true</MSFS>
 		<joystick>true</joystick>
 		<sliderfactor>0.1</sliderfactor>
@@ -2713,31 +2757,33 @@
 		<grouping>SpringCenter</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1970</order>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<name>feet_on_deadzone</name>
 		<displayname>Feet On Deadzone</displayname>
 		<prereq>spring_mode.FORCETRIM</prereq>
 		<render_prereq>!pedal_ft_release_button</render_prereq>
 		<enable_prereq>!local_disable_axis_control</enable_prereq>
-		<info>Distance required to trigger a feet-on condition</info>
+		<info>Distance required to trigger a feet-on condition&lt;br&gt;&lt;br&gt;Green while the pedal deviation is above it.</info>
 		<MSFS>true</MSFS>
 		<pedals>true</pedals>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
 		<grouping>SpringCenter</grouping>
 		<parentgroup>basic</parentgroup>
 		<order>1972</order>
-		<datatype>float</datatype>
+		<datatype>pct_float</datatype>
 		<name>feet_off_deadzone</name>
 		<displayname>Feet Off Deadzone</displayname>
 		<prereq>spring_mode.FORCETRIM</prereq>
 		<render_prereq>!pedal_ft_release_button</render_prereq>
 		<enable_prereq>!local_disable_axis_control</enable_prereq>
-		<info>Distance at which feet-off resumes (set lower than feet-on)</info>
+		<info>Distance at which feet-off resumes (set lower than feet-on)&lt;br&gt;&lt;br&gt;Green while the pedal deviation is below it. Flickering at rest: the value is too low.</info>
 		<MSFS>true</MSFS>
 		<pedals>true</pedals>
-		<validvalues>0,100</validvalues>
+		<sliderfactor>0.1</sliderfactor>
+		<validvalues>0,200</validvalues>
 	</defaults>
 	<defaults>
 		<grouping>Axis Control</grouping>
@@ -10160,6 +10206,20 @@
 			<device>joystick</device>
 		</classdefaults_MSFS>
 		<classdefaults_MSFS>
+			<name>ffb_api_options_group</name>
+			<type>FFBApiHelicopter</type>
+			<value>true</value>
+			<sim>MSFS</sim>
+			<device>any</device>
+		</classdefaults_MSFS>
+		<classdefaults_MSFS>
+			<name>ffb_api_fly_through_force_mode</name>
+			<type>FFBApiHelicopter</type>
+			<value>false</value>
+			<sim>MSFS</sim>
+			<device>any</device>
+		</classdefaults_MSFS>
+		<classdefaults_MSFS>
 			<name>ffb_api_invert_collective</name>
 			<type>FFBApiHelicopter</type>
 			<value>true</value>
@@ -10184,6 +10244,13 @@
 			<name>ffb_api_invert_pedals</name>
 			<type>FFBApiHelicopter</type>
 			<value>false</value>
+			<sim>MSFS</sim>
+			<device>pedals</device>
+		</classdefaults_MSFS>
+		<classdefaults_MSFS>
+			<name>ffb_api_feet_on_button</name>
+			<type>FFBApiHelicopter</type>
+			<value>0</value>
 			<sim>MSFS</sim>
 			<device>pedals</device>
 		</classdefaults_MSFS>
@@ -21280,6 +21347,162 @@
 		<device>joystick</device>
 	</models>
 	<models>
+		<name>type</name>
+		<model>AS365 N2.*</model>
+		<value>FFBApiHelicopter</value>
+		<sim>MSFS</sim>
+		<device>any</device>
+		<notes>Class: FFBApiHelicopter. Requires the AS365 Dauphin / HH65 Dolphin package 1.2.0 or later. Axes are sent through the aircraft's input events; do not change the custom axis settings. For a livery whose title does not match this profile, CLONE this profile; a new profile does not carry the input events.</notes>
+	</models>
+	<models>
+		<name>ffb_api_pedal_spring_gain</name>
+		<model>AS365 N2.*</model>
+		<value>0.5</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>ffb_api_collective_spring_gain</name>
+		<model>AS365 N2.*</model>
+		<value>0</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_COLLECTIVE_AS365</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 N2.*</model>
+		<value>B:AS65_TAIL_ROTOR_AS365</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>type</name>
+		<model>AS365 F/N.*</model>
+		<value>FFBApiHelicopter</value>
+		<sim>MSFS</sim>
+		<device>any</device>
+		<notes>Class: FFBApiHelicopter. Requires the AS365 Dauphin / HH65 Dolphin package 1.2.0 or later. Axes are sent through the aircraft's input events; do not change the custom axis settings. For a livery whose title does not match this profile, CLONE this profile; a new profile does not carry the input events.</notes>
+	</models>
+	<models>
+		<name>ffb_api_pedal_spring_gain</name>
+		<model>AS365 F/N.*</model>
+		<value>0.5</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>ffb_api_collective_spring_gain</name>
+		<model>AS365 F/N.*</model>
+		<value>0</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_AS365</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_COLLECTIVE_AS365</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>AS365 F/N.*</model>
+		<value>B:AS65_TAIL_ROTOR_AS365</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
 		<name>etl_effect_intensity</name>
 		<model>Asobo Cabri G2.*</model>
 		<value>0.25</value>
@@ -25450,6 +25673,148 @@
 	</models>
 	<models>
 		<name>type</name>
+		<model>HH65A Dolphin.*</model>
+		<value>FFBApiHelicopter</value>
+		<sim>MSFS</sim>
+		<device>any</device>
+		<notes>Class: FFBApiHelicopter. Requires the AS365 Dauphin / HH65 Dolphin package 1.2.0 or later. Axes are sent through the aircraft's input events; do not change the custom axis settings. For a livery whose title does not match this profile, CLONE this profile; a new profile does not carry the input events.</notes>
+	</models>
+	<models>
+		<name>ffb_api_pedal_spring_gain</name>
+		<model>HH65A Dolphin.*</model>
+		<value>0.5</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_COLLECTIVE_HH65</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65A Dolphin.*</model>
+		<value>B:AS65_TAIL_ROTOR_HH65</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>type</name>
+		<model>HH65B Dolphin.*</model>
+		<value>FFBApiHelicopter</value>
+		<sim>MSFS</sim>
+		<device>any</device>
+		<notes>Class: FFBApiHelicopter. Requires the AS365 Dauphin / HH65 Dolphin package 1.2.0 or later. Axes are sent through the aircraft's input events; do not change the custom axis settings. For a livery whose title does not match this profile, CLONE this profile; a new profile does not carry the input events.</notes>
+	</models>
+	<models>
+		<name>ffb_api_pedal_spring_gain</name>
+		<model>HH65B Dolphin.*</model>
+		<value>0.5</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LATERAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_CYCLIC_LONGITUDINAL_HH65</value>
+		<sim>MSFS</sim>
+		<device>joystick</device>
+	</models>
+	<models>
+		<name>enable_custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>custom_y_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_COLLECTIVE_HH65</value>
+		<sim>MSFS</sim>
+		<device>collective</device>
+	</models>
+	<models>
+		<name>enable_custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>true</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>custom_x_axis</name>
+		<model>HH65B Dolphin.*</model>
+		<value>B:AS65_TAIL_ROTOR_HH65</value>
+		<sim>MSFS</sim>
+		<device>pedals</device>
+	</models>
+	<models>
+		<name>type</name>
 		<model>HU-16 Albatross.*</model>
 		<value>PropellerAircraft</value>
 		<sim>MSFS</sim>
@@ -27879,6 +28244,10 @@
 	<classes>
 		<sim>MSFS</sim>
 		<class_name>HPGHelicopter</class_name>
+	</classes>
+	<classes>
+		<sim>MSFS</sim>
+		<class_name>FFBApiHelicopter</class_name>
 	</classes>
 	<classes>
 		<sim>MSFS</sim>
