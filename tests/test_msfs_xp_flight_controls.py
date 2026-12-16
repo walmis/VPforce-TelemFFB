@@ -1220,6 +1220,27 @@ class TestAdvancedSpringMode(BaseTelemetryEffectTestCase):
         spring = self.mock_effects['dynamic_spring']
         assert spring.start_count > 0, "Spring should start for pedals in ADVANCED mode"
 
+    def test_pedals_advanced_curve_follows_rudder_prop_flow(self):
+        """At standstill the pedal curve reads the propwash share that Rudder Prop Flow sets."""
+        speeds = {}
+        for prop_flow in (0.0, 1.0):
+            instance = self.create_test_instance(MsfsXpFlightControlsMixIn)
+            instance._test_sim_is_msfs = True
+            instance.spring_mode = SpringModeEnum.ADVANCED
+            instance.rudder_prop_flow_ratio = prop_flow
+            instance._adv_spr_gains = self._make_adv_spr_gains()
+
+            telem = self._create_flight_telem(ffb_type="pedals")
+            telem["IAS"] = 0.0
+            telem["DynPressure"] = 0.0
+            self.set_telemetry(instance, telem)
+            instance.on_telemetry(telem)
+            speeds[prop_flow] = (telem["_rud_airspeed"], telem["_prop_air_vel"])
+
+        assert speeds[0.0][0] == 0.0
+        assert speeds[1.0][1] > 0
+        assert math.isclose(speeds[1.0][0], speeds[1.0][1])
+
     def test_advanced_spring_missing_gains_flags_error(self):
         """Test that missing adv_spr_gains flags an error in the shared coefficient calculation."""
         instance = self.create_test_instance(MsfsXpFlightControlsMixIn)

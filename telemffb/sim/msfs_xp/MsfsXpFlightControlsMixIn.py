@@ -11,7 +11,7 @@ from telemffb.SettingsManager import SpringModeEnum
 from telemffb.hw.ffb_rhino import HapticEffect
 from telemffb.sim.msfs_xp.MsfsXpFBWFlightControlsMixIn import MsfsXpFBWFlightControlsMixIn
 from telemffb.utils.Vector import Vector, Vector2D
-from telemffb.utils.conversions import P0, deg, ms2kt, rad, std_air_pressure, to_device_units, vsound
+from telemffb.utils.conversions import P0, deg, ms2kt, rad, rho0, std_air_pressure, to_device_units, vsound
 from telemffb.utils import clamp
 from telemffb.sim.BaseTelemetryData import BaseTelemetryData
 
@@ -1034,14 +1034,29 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
 
         return phys_rudder_x_offs, virtual_rudder_x_offs
 
+    def _rudder_airspeed(self, telem_data: BaseTelemetryData) -> float:
+        """Airspeed over the rudder in m/s, in IAS terms: IAS plus the propwash
+        share that Rudder Prop Flow sets.  Equal to IAS without thrust or with
+        Rudder Prop Flow at 0.
+
+        The propwash adds T/A of dynamic pressure at any air density; sea-level
+        density converts it to an IAS-equivalent speed."""
+        ias = telem_data.IAS or 0
+        thrust = telem_data._prop_thrust or 0
+        disc_area = math.pi * (self.prop_diameter / 2) ** 2
+        propwash_sq = 2 * thrust / (rho0 * disc_area) if disc_area > 0 else 0.0
+        speed_sq = ias ** 2 + self.rudder_prop_flow_ratio * propwash_sq
+        return sqrt(max(speed_sq, 0.0))
+
     def _calculate_rudder_spring_coefficient(self, telem_data: BaseTelemetryData, rudder_coeff, base_rudder_coeff):
         """Calculate and clamp spring coefficient for rudder pedals.
 
         Telemetry:
-            Read (ADVANCED spring mode only): IAS - float (m/s, ≥ 0); indicated airspeed;
-                                                      used to look up gains from adv_spr_gains table
-                                                      unless the X curve names an input source
-            Written: _pct_max_r (float, 0.0–1.0; rudder coeff as fraction of max)
+            Read (ADVANCED spring mode only): IAS (m/s), _prop_thrust (N); the airspeed
+                                                      over the rudder looks up the adv_spr_gains
+                                                      X curve unless it names an input source
+            Written: _rud_airspeed (float, m/s; ADVANCED only: airspeed over the rudder)
+                     _pct_max_r (float, 0.0–1.0; rudder coeff as fraction of max)
                      _rc        (float, 0–1; final rudder spring coefficient, normalized -1..1)
         """
         if self.spring_mode_is(SpringModeEnum.ADVANCED):
@@ -1049,7 +1064,9 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
                 self.flag_error("Please open and configure the advanced spring gain settings")
                 rudder_coeff = 0
             else:
-                gains = self.adv_spr_curve_gains(telem_data, telem_data.IAS or 0)
+                rud_airspeed = self._rudder_airspeed(telem_data)
+                telem_data._rud_airspeed = rud_airspeed
+                gains = self.adv_spr_curve_gains(telem_data, rud_airspeed)
                 self.spring_x.set_coefficient(gains.get("x", 0))
                 rudder_coeff = gains.get("x", 0)
         else:
@@ -1150,7 +1167,7 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
             Read (pedals, trim-following):
                   RudderTrimPct                - rudder trim offset for spring center
             Read (pedals, ADVANCED spring):
-                  IAS                          - for adv_spr_gains lookup
+                  IAS, _prop_thrust            - airspeed over the rudder for adv_spr_gains lookup
             Read (steering friction, when enabled):
                   SimOnGround, WeightOnWheels[0], GroundSpeed, WaterRudderExt,
                   SurfaceType, CenterSteerAnglePct

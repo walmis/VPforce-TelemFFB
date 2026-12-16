@@ -700,7 +700,8 @@ class AdvancedSpringDialog(QDialog, Ui_AdvancedSpringDialog):
         aircraft = G.telem_manager.currentAircraft
         if aircraft is None:
             return
-        ias = data.get('IAS', 0)
+        # MSFS/X-Plane pedals read the curve at the airspeed over the rudder
+        ias = data.get('_rud_airspeed', data.get('IAS', 0))
         # Runs on the main thread: the storing adv_spr_curve_gains belongs to the telemetry thread
         gains = aircraft.adv_spr_curve_gains_now(data, ias) if aircraft.adv_spr_gains is not None else None
         for axis in self.AXES:
