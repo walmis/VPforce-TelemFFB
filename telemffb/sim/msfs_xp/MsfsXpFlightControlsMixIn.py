@@ -614,7 +614,23 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
         (stationary, 1 g) through the same applier the live loop uses."""
         return self.elevator_droop_moment * g_force / (1 + _elev_dyn_pressure)
 
-    def _calculate_control_coefficients(self, telem_data: BaseTelemetryData, _elev_dyn_pressure, _dyn_pressure, _rud_dyn_pressure, _slip_gain, g_force):
+    def _surface_slip_gain(self, slip_angle, freestream_q, surface_q):
+        """The factor by which sideslip reduces one surface's spring, 0..1.
+
+        The slip angle is weighted by the freestream share of the surface's
+        dynamic pressure: propwash flows along the fuselage and dilutes the
+        slip the surface sees.  At low airspeed the slip angle is noise, and
+        under propwash its weight there is near 0.
+
+        :param slip_angle: sideslip in radians
+        :param freestream_q: scaled freestream dynamic pressure
+        :param surface_q: scaled dynamic pressure on the surface, propwash included
+        """
+        weight = clamp(freestream_q / surface_q, 0.0, 1.0) if surface_q > 0 else 1.0
+        return clamp(1.0 - self.slip_gain * abs(slip_angle) * weight, 0.0, 1.0)
+
+    def _calculate_control_coefficients(self, telem_data: BaseTelemetryData, _elev_dyn_pressure, _dyn_pressure,
+                                        _rud_dyn_pressure, _elev_slip_gain, _aile_slip_gain, _rud_slip_gain, g_force):
         """Calculate force coefficients for elevator, aileron and rudder.
 
         Parameters
@@ -627,9 +643,8 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
             General scaled dynamic pressure used for aileron calculations.
         _rud_dyn_pressure : float
             Scaled dynamic pressure acting on the rudder surface.
-        _slip_gain : float
-            Slip-dependent scalar used to reduce control authority during
-            uncoordinated flight.
+        _elev_slip_gain, _aile_slip_gain, _rud_slip_gain : float
+            Each surface's slip factor (0..1) from :meth:`_surface_slip_gain`.
         g_force : float
             Current G-load reported by telemetry (used for elevator droop).
 
@@ -650,9 +665,9 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
         telem_data._elevator_droop_term = _elevator_droop_term
 
         # Calculate raw coefficients
-        aileron_coeff = _dyn_pressure * self.aileron_gain * _slip_gain
-        elevator_coeff = _elev_dyn_pressure * self.elevator_gain * _slip_gain
-        rudder_coeff = _rud_dyn_pressure * self.rudder_gain * _slip_gain
+        aileron_coeff = _dyn_pressure * self.aileron_gain * _aile_slip_gain
+        elevator_coeff = _elev_dyn_pressure * self.elevator_gain * _elev_slip_gain
+        rudder_coeff = _rud_dyn_pressure * self.rudder_gain * _rud_slip_gain
 
         # Apply expo curve or advanced spring gains
         if self.spring_mode_is(SpringModeEnum.ADVANCED):
@@ -1144,6 +1159,7 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
             Written (debug): TAS, TAS_kt, IAS_kt, AccBody_ms, SideSlip, AoA,
                      _prop_thrust, _elevator_aoa, _prop_air_vel, _elev_dyn_pressure,
                      Vc_kt, Vne_ms_calc, Vne_kt, Qvne, Qvc_gain, _slip_gain,
+                     _elev_slip_gain, _rud_slip_gain,
                      _elevator_droop_term, _elev_coeff, _aile_coeff, _rud_coeff,
                      _G_term, _pct_max_e, _ec, _pct_max_a, _ac, _pct_max_r, _rc,
                      phys_x, phys_y, _controls_locked
@@ -1231,15 +1247,20 @@ class MsfsXpFlightControlsMixIn(MsfsXpSteeringFrictionMixIn, MsfsXpFBWFlightCont
         # Calculate Vne and gains
         vne, Q_gain = self._calculate_vne_and_gains(telem_data)
         
-        # Calculate slip gain
-        _slip_gain = 1.0 - self.slip_gain * abs(slip_angle)
+        # Calculate slip gains
+        _slip_gain = self._surface_slip_gain(slip_angle, _dyn_pressure, _dyn_pressure)
+        _elev_slip_gain = self._surface_slip_gain(slip_angle, _dyn_pressure, _elev_dyn_pressure)
+        _rud_slip_gain = self._surface_slip_gain(slip_angle, _dyn_pressure, _rud_dyn_pressure)
         telem_data._slip_gain = _slip_gain
-        
+        telem_data._elev_slip_gain = _elev_slip_gain
+        telem_data._rud_slip_gain = _rud_slip_gain
+
         g_force = telem_data.G
-        
+
         # Calculate control surface coefficients
         elevator_coeff, aileron_coeff, rudder_coeff, _elevator_droop_term = \
-            self._calculate_control_coefficients(telem_data, _elev_dyn_pressure, _dyn_pressure, _rud_dyn_pressure, _slip_gain, g_force)
+            self._calculate_control_coefficients(telem_data, _elev_dyn_pressure, _dyn_pressure, _rud_dyn_pressure,
+                                                 _elev_slip_gain, _slip_gain, _rud_slip_gain, g_force)
         
         # Calculate G-force term
         _G_term = self._calculate_g_term(telem_data)

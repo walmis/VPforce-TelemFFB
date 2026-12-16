@@ -408,7 +408,24 @@ class TestMsfsXpFlightControlsCoefficients(BaseTelemetryEffectTestCase):
         # Assert
         assert "_slip_gain" in telem
         assert telem["_slip_gain"] < 1.0  # Should be reduced by slip
-    
+
+    def test_crosswind_at_standstill_keeps_propwash_rudder_spring(self):
+        """Parked in a crosswind, propwash still builds the rudder spring."""
+        instance = self.create_test_instance(MsfsXpFlightControlsMixIn)
+        instance._test_sim_is_msfs = True
+        instance.slip_gain = 1.0
+        instance.rudder_prop_flow_ratio = 1.0
+
+        telem = self._create_flight_telem()
+        telem["IAS"] = 0.0
+        telem["DynPressure"] = 7.0
+        telem["PropThrust"] = 1900.0
+        telem["Incidence"] = [-3.4, 0, 0.0]
+
+        instance.on_telemetry(telem)
+
+        assert telem["_rud_coeff"] > 0
+
     def _create_flight_telem(self):
         """Helper to create basic flight telemetry."""
         return (
