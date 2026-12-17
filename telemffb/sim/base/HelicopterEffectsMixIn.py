@@ -1,6 +1,7 @@
 import logging
 import math
 
+import telemffb.globals as G
 import telemffb.utils as utils
 from telemffb.SettingsManager import SpringModeEnum
 from telemffb.hw.ffb_rhino import EFFECT_SAWTOOTHDOWN, EFFECT_SQUARE
@@ -450,8 +451,29 @@ class HelicopterEffectsMixIn(AdvancedSpringMixIn):
         self.effects["blade_slap_y"].periodic(freq, mag, 0, effect_type=EFFECT_SAWTOOTHDOWN).start()
         self.effects["blade_slap_x"].periodic(freq, mag, 90, effect_type=EFFECT_SAWTOOTHDOWN).start()
 
+    def verify_collective_axis(self):
+        """Flag a collective wired to the HID X axis.
+
+        The firmware reports exactly 0 for an axis with no motor connected,
+        so a nonzero X with Y at 0 on a collective device means the
+        collective is mapped to X.  VPforce devices only.
+        """
+        if not self.is_collective():
+            return
+        if G.device_di_guid:
+            return
+
+        x, y = self._get_device_axes()
+        if x != 0 and y == 0:
+            device_name = getattr(G, 'device_ident', '') or 'unknown device'
+            self.flag_error(
+                "Collective axis mismatch: X axis used instead of Y "
+                f"(X={x:.3f}, Y={y:.3f}, device: {device_name}). "
+                "Fix by swapping X/Y in VPConfigurator.")
+
     def on_telemetry(self, telem_data: BaseTelemetryData):
         super().on_telemetry(telem_data)
+        self.verify_collective_axis()
         if self.is_helicopter():
             self.ac_calc_etl_effect(telem_data, blade_ct=self.rotor_blade_count)
             self.ac_update_heli_engine_rumble(telem_data, blade_ct=self.rotor_blade_count)
