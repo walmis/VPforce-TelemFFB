@@ -348,7 +348,10 @@ class MsfsXpHeliControlsMixIn(MsfsXpFlightControlsMixIn):
             self.spring_y.set_offset(self.cpO_y + self.cyclic_physical_trim_y_offs)
             self._spring_handle.setCondition(self.spring_x)
             self._spring_handle.setCondition(self.spring_y)
-            if self._force_trim_configured() and force_trim_active:
+            # Start regardless of the cockpit switch: a telemetry timeout (sim
+            # pause) stops the spring, and with the switch off on resume the
+            # release-switch damper set up above would otherwise never play.
+            if self._force_trim_configured():
                 if not self._spring_handle.started:
                     self._spring_handle.start()
 
