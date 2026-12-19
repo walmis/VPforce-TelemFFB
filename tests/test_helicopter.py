@@ -776,6 +776,29 @@ class TestHelicopterCyclicControls(BaseTelemetryEffectTestCase):
 
         assert instance._spring_handle.name == "cyclic_ft_release_switch"
 
+    def test_cyclic_force_trim_switch_off_restarts_spring_after_pause(self):
+        """A pause stops the spring; resuming with the cockpit switch off must
+        restart it, so the release-switch damper plays."""
+        instance = self.create_aircraft_instance(Helicopter, name="TestHeli", _test_sim_is_msfs=True,
+                                                 _test_device_type="joystick")
+        instance.spring_mode = SpringModeEnum.FORCETRIM
+        instance.force_trim_button = 1
+        instance.cyclic_spring_init = 1
+        instance.custom_ft_sw_var_enabled = True
+
+        telem = self._create_heli_telem()
+        telem["ForceTrimSW"] = 0
+        self.set_telemetry(instance, telem)
+        self.mock_device._input_data.set_axis(x=0.2, y=0.3)
+
+        instance._spring_handle.stop()  # what the pause's telemetry timeout does
+        assert not instance._spring_handle.started
+
+        instance.msfs_update_heli_controls(telem)
+
+        assert instance._spring_handle.name == "cyclic_ft_release_switch"
+        assert instance._spring_handle.started
+
     def test_cyclic_force_trim_button_release(self):
         """Test force trim button release engages trim."""
         instance = self.create_aircraft_instance(Helicopter, name="TestHeli", _test_sim_is_msfs=True, _test_device_type="joystick")
