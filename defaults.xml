@@ -4669,7 +4669,6 @@
 		<DCS>true</DCS>
 		<BMS>true</BMS>
 		<joystick>true</joystick>
-		<pedals>true</pedals>
 		<validvalues>0,100</validvalues>
 		<value>0.4</value>
 	</defaults>
