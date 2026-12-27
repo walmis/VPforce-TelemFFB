@@ -122,7 +122,6 @@ class HPGHelicopter(Helicopter):
     hands_on_force_threshold = 0.03
     handsoff_force_duration = 500  # ms
     handson_force_debug = False
-    force_trim_send_reset = True
     # end of user parameters
 
     def __init__(self, name, **kwargs):
@@ -474,6 +473,11 @@ class HPGHelicopter(Helicopter):
             self._dispatch_hands_on_state(telem_data, hands_on_dict, hands_on_either)
 
             self._spring_handle.start()
+
+    @override
+    def _release_zeroes_trim(self) -> bool:
+        """The HPG AFCS uses ``ROTOR_TRIM_RESET`` as its trim release, so it is always sent."""
+        return True
 
     @override
     def _update_cyclic_trim(self, telem_data: BaseTelemetryData):

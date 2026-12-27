@@ -9515,17 +9515,15 @@
 		</classdefaults_MSFS>
 		<classdefaults_MSFS>
 			<name>force_trim_send_reset</name>
-			<type>HPGHelicopter</type>
-			<value>true</value>
+			<type>!HPGHelicopter</type>
 			<sim>MSFS</sim>
-			<device>joystick</device>
+			<device>any</device>
 		</classdefaults_MSFS>
 		<classdefaults_MSFS>
 			<name>force_trim_send_reset</name>
-			<type>SASHelicopter</type>
-			<value>true</value>
+			<type>!SASHelicopter</type>
 			<sim>MSFS</sim>
-			<device>joystick</device>
+			<device>any</device>
 		</classdefaults_MSFS>
 		<classdefaults_MSFS>
 			<name>custom_x_axis</name>

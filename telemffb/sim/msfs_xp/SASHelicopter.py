@@ -40,7 +40,6 @@ class SASHelicopter(Helicopter):
     send_individual_hands_on = 0
     vrs_effect_enable: bool = True
     vrs_effect_intensity = 0
-    force_trim_send_reset = True
     # end of user parameters
 
     def __init__(self, name, **kwargs):
@@ -112,6 +111,11 @@ class SASHelicopter(Helicopter):
             self._dispatch_hands_on_state(telem_data, hands_on_dict, hands_on_either)
 
             self._spring_handle.start()
+
+    @override
+    def _release_zeroes_trim(self) -> bool:
+        """The SAS uses ``ROTOR_TRIM_RESET`` as its trim release, so it is always sent."""
+        return True
 
     @override
     def _update_cyclic_trim(self, telem_data: BaseTelemetryData):

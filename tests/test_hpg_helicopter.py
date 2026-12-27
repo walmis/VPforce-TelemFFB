@@ -285,6 +285,42 @@ class TestHPGPedalSemaFollow(BaseTelemetryEffectTestCase):
 @pytest.mark.unit
 @pytest.mark.msfs
 @pytest.mark.helicopter
+class TestHPGCyclicTrimRelease(BaseTelemetryEffectTestCase):
+
+    @pytest.mark.parametrize("send_reset", [True, False])
+    def test_press_and_release_are_sent_whatever_the_setting(self, send_reset):
+        from telemffb.SettingsManager import SpringModeEnum
+        ac = self.create_aircraft_instance(
+            HPGHelicopter, name="HPG H145",
+            _test_sim_is_msfs=True, _test_device_type="joystick")
+        ac.spring_mode = SpringModeEnum.FORCETRIM
+        ac.force_trim_button = 1
+        ac.force_trim_send_reset = send_reset
+        ac.telemffb_controls_axes = True
+        ac.cyclic_spring_init = 1
+        self.mock_device._input_data.set_axis(x=0.0, y=0.0)
+        telem = (TelemetryDataBuilder()
+                 .ffb_type("joystick")
+                 .on_ground(False)
+                 .with_field("APMaster", 0)
+                 .build())
+
+        def resets_sent():
+            self.mock_simconnect.sent_events.clear()
+            ac.msfs_update_heli_controls(telem)
+            return {data for event, data in self.mock_simconnect.sent_events
+                    if event == "ROTOR_TRIM_RESET"}
+
+        self.mock_device._input_data.press_button(1)
+        assert resets_sent() == {1}
+        self.mock_device._input_data.release_button(1)
+        assert resets_sent() == {0}
+        assert resets_sent() == set()
+
+
+@pytest.mark.unit
+@pytest.mark.msfs
+@pytest.mark.helicopter
 class TestHPGCollectiveForceTrim(BaseTelemetryEffectTestCase):
 
     @pytest.mark.parametrize("afcs_mode", [0, 1])
